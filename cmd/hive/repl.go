@@ -20,13 +20,15 @@ type replState struct {
 	opts      *resolvedOptions
 	currentDB string
 
-	format     string
-	nullString string
-	noHeader   bool
-	verbose    bool
-	timing     bool
-	silent     bool
-	fetchSize  int
+	format       string
+	nullString   string
+	noHeader     bool
+	verbose      bool
+	timing       bool
+	silent       bool
+	showLogs     bool
+	showProgress bool
+	fetchSize    int
 
 	delimiter   string
 	vars        *variables
@@ -40,20 +42,22 @@ type replState struct {
 
 func newReplState(client *hive.Client, opts *resolvedOptions) *replState {
 	state := &replState{
-		client:     client,
-		opts:       opts,
-		currentDB:  opts.cfg.Database,
-		format:     opts.format,
-		nullString: opts.nullString,
-		noHeader:   opts.noHeader,
-		verbose:    opts.verbose,
-		timing:     opts.timing,
-		silent:     opts.silent,
-		fetchSize:  opts.cfg.FetchSize,
-		delimiter:  opts.delimiter,
-		vars:       opts.vars,
-		highlight:  opts.highlight,
-		out:        os.Stdout,
+		client:       client,
+		opts:         opts,
+		currentDB:    opts.cfg.Database,
+		format:       opts.format,
+		nullString:   opts.nullString,
+		noHeader:     opts.noHeader,
+		verbose:      opts.verbose,
+		timing:       opts.timing,
+		silent:       opts.silent,
+		showLogs:     opts.showLogs,
+		showProgress: opts.showProgress,
+		fetchSize:    opts.cfg.FetchSize,
+		delimiter:    opts.delimiter,
+		vars:         opts.vars,
+		highlight:    opts.highlight,
+		out:          os.Stdout,
 	}
 	if state.currentDB == "" {
 		state.currentDB = "default"
@@ -108,7 +112,7 @@ func runREPL(ctx context.Context, state *replState) int {
 		}
 		if errors.Is(err, io.EOF) {
 			if strings.TrimSpace(pending.String()) != "" {
-				if err := state.executeScript(ctx, pending.String()); err != nil {
+				if err := state.executeScript(ctx, pending.String()); err != nil && !errors.Is(err, errQuit) {
 					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				}
 			}
@@ -119,18 +123,17 @@ func runREPL(ctx context.Context, state *replState) int {
 			return 1
 		}
 
-		line, err = state.vars.expand(line)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			continue
-		}
-
 		trimmed := strings.TrimSpace(line)
 		if pending.Len() == 0 && trimmed == "" {
 			continue
 		}
 		if pending.Len() == 0 && strings.HasPrefix(trimmed, "!") {
-			quit, err := state.handleMeta(ctx, trimmed)
+			expanded, err := state.vars.expand(trimmed)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				continue
+			}
+			quit, err := state.handleMeta(ctx, expanded)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				continue
@@ -139,6 +142,9 @@ func runREPL(ctx context.Context, state *replState) int {
 				return 0
 			}
 			continue
+		}
+		if pending.Len() == 0 && isBareQuit(trimmed, state.delimiter) {
+			return 0
 		}
 
 		pending.WriteString(line)
@@ -149,6 +155,9 @@ func runREPL(ctx context.Context, state *replState) int {
 		script := pending.String()
 		pending.Reset()
 		if err := state.executeScript(ctx, script); err != nil {
+			if errors.Is(err, errQuit) {
+				return 0
+			}
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		}
 	}
@@ -166,6 +175,8 @@ func (s *replState) snapshot() *resolvedOptions {
 	opts.verbose = s.verbose
 	opts.timing = s.timing
 	opts.silent = s.silent
+	opts.showLogs = s.showLogs
+	opts.showProgress = s.showProgress
 	opts.delimiter = s.delimiter
 	return &opts
 }
@@ -191,17 +202,31 @@ func (s *replState) executeStatements(ctx context.Context, script string) error 
 	return nil
 }
 
-// executeOne runs a single statement and updates the prompt database.
+// executeOne expands client variables, handles classic Hive CLI statements
+// (quit, exit, source), runs SQL, and updates prompt and SET variable state.
 func (s *replState) executeOne(ctx context.Context, statement string) error {
-	if s.verbose {
-		fmt.Fprintf(os.Stderr, "-- statement: %s\n", oneLine(statement))
-	}
-	if err := s.runQuery(ctx, statement); err != nil {
+	expanded, err := s.vars.expand(statement)
+	if err != nil {
 		return err
 	}
-	if database, ok := parseUse(statement); ok {
+	if cmd, arg, ok := parseClassicCommand(expanded); ok {
+		switch cmd {
+		case "quit":
+			return errQuit
+		case "source":
+			return s.runFile(ctx, arg)
+		}
+	}
+	if s.verbose {
+		fmt.Fprintf(os.Stderr, "-- statement: %s\n", oneLine(expanded))
+	}
+	if err := s.runQuery(ctx, expanded); err != nil {
+		return err
+	}
+	if database, ok := parseUse(expanded); ok {
 		s.currentDB = database
 	}
+	s.vars.applySetStatement(expanded)
 	return nil
 }
 
@@ -214,8 +239,19 @@ func (s *replState) executeScriptStatements(ctx context.Context, script string, 
 		if err == nil {
 			continue
 		}
+		if errors.Is(err, errQuit) {
+			return failed, errQuit
+		}
 		if errors.Is(err, hive.ErrCanceled) || errors.Is(err, context.Canceled) {
 			return failed, err
+		}
+		var ve *variableError
+		if errors.As(err, &ve) {
+			return failed, err
+		}
+		if errors.Is(err, errScriptFailed) {
+			failed = true
+			continue
 		}
 		if !force {
 			return failed, err

@@ -44,8 +44,9 @@ vertical blocks, CSV, TSV, or JSON.
 
 - **Zero runtime dependencies.** One statically linked binary; `CGO_ENABLED=0`
   builds work, including cross-compilation.
-- **Speaks HiveServer2 natively.** Thrift `TCLIService` over binary protocol,
-  SASL PLAIN (`NONE`/`LDAP`), `NOSASL`, and protocol V10 or V6.
+- **Speaks HiveServer2 natively.** Thrift `TCLIService` over binary or
+  HTTP/HTTPS transport, optional TLS, SASL PLAIN (`NONE`/`LDAP`), `NOSASL`, and
+  protocol V10 or V6.
 - **Script-friendly by design.** Result data goes to stdout, diagnostics to
   stderr, with stable exit codes and six output formats.
 - **A REPL you can live in.** History, `!` meta commands, multiple statements,
@@ -168,12 +169,29 @@ artifact directory.
 | `nosasl` | `--auth nosasl` | No SASL handshake; plain Thrift binary transport. |
 | `ldap` | `--auth ldap` | SASL PLAIN with the supplied username/password. |
 
-**Security warning:** without TLS, LDAP credentials cross the network in
-cleartext. Use LDAP only on a trusted network. TLS is not implemented in this
-version.
+**Security note:** enable TLS (`--ssl`, `;ssl=true`, or `--ssl-ca`) when using
+LDAP authentication so credentials are not sent in cleartext.
 
-Kerberos, HTTP transport, TLS, and custom SASL mechanisms are explicitly out of
-scope for v1.
+Kerberos, ZooKeeper service discovery, and custom SASL mechanisms remain out of
+scope for now.
+
+## Transport and TLS
+
+```bash
+# Binary transport over TLS
+hive -u "hive2://127.0.0.1:10000/default;ssl=true" --ssl-ca ca.pem -e "SELECT 1"
+
+# HTTP / HTTPS transport (e.g. behind Apache Knox or an ingress controller)
+hive -u "jdbc:hive2://127.0.0.1:10001/default;transportMode=http;httpPath=cliservice;ssl=true" \
+  -n alice -w ~/.hive-pass -e "SELECT 1"
+```
+
+- `--transport binary|http` (or `;transportMode=http` in `--url`, or
+  `hive.server2.transport.mode` in `hive-site.xml`). Default port is `10000`
+  for binary and `10001` for HTTP; `--http-path` defaults to `cliservice`.
+- `--ssl` (or `;ssl=true` or `hive.server2.use.SSL=true`) enables TLS 1.2+
+  using Go's standard `crypto/tls`. `--ssl-ca FILE` loads a PEM CA bundle;
+  `--ssl-insecure` skips certificate verification for self-signed endpoints.
 
 ## Configuration
 
@@ -190,14 +208,17 @@ Environment variables:
 ```
 HIVE_SERVER2_URL  HIVE_URL
 HIVE_HOST  HIVE_PORT  HIVE_DATABASE  HIVE_USER  HIVE_PASSWORD
-HIVE_AUTH  HIVE_PROTOCOL  HIVE_FETCH_SIZE
-HIVE_CONF_DIR  HIVE_HOME
+HIVE_AUTH  HIVE_TRANSPORT  HIVE_HTTP_PATH
+HIVE_SSL  HIVE_SSL_CA  HIVE_SSL_INSECURE
+HIVE_PROTOCOL  HIVE_FETCH_SIZE  HIVE_SHOW_LOGS  HIVE_PROGRESS
+HIVE_CONF_DIR  HIVE_HOME  NO_COLOR
 ```
 
 `hive-site.xml` is read for `hive.server2.thrift.port`,
+`hive.server2.thrift.http.port`, `hive.server2.thrift.http.path`,
 `hive.server2.authentication`, `hive.server2.transport.mode`, and
-`hive.server2.use.SSL`. HTTP transport or SSL being enabled is reported as an
-unsupported configuration rather than silently ignored.
+`hive.server2.use.SSL`, and all properties are seeded into `${hiveconf:...}`
+lookup.
 
 ## Scripts and variables
 
@@ -211,21 +232,33 @@ hive ... --hivevar day=2026-11-07 \
 ```
 
 - `--hiveconf K=V` sets a Hive session configuration property. `--hivevar K=V`
-  defines a client-side variable. Both options may be repeated.
+  (or Hive 3.x alias `--define K=V`) defines a client-side variable. Both
+  options may be repeated.
 - `${hivevar:name}`, `${hiveconf:name}`, `${env:NAME}` and `${system:name}` are
-  substituted before a statement is sent. A bare `${name}` means a hivevar.
+  substituted per statement before execution. A bare `${name}` means a hivevar.
   Undefined variables are an error; write `\${...}` for a literal reference.
-- `-i/--init-file` runs before the main script or REPL and may contain meta
-  commands. `--force` continues after statement errors and exits 1 at the end.
+  Successful `SET hivevar:...`, `SET hiveconf:...`, `SET system:...`, and
+  `SET hive.variable.substitute=true|false` statements update client-side
+  substitution state automatically.
+- `-e/--execute` and `-i/--init-file` may be repeated. When `-i` is not passed,
+  `$HIVE_CONF_DIR/.hiverc` and `~/.hiverc` are loaded automatically unless
+  `--no-hiverc` is set.
+- Classic Hive CLI statements `quit;`, `exit;`, and `source <file>;` are
+  handled client-side without requiring the `!` prefix. `-S/--silent`
+  suppresses status messages, operation logs, and progress output.
+- `--show-logs` streams server operation logs (`FetchResults(fetchType=1)`) to
+  stderr; `--progress auto|always|never` controls live query progress display
+  on stderr (default `auto`: in-place progress on TTY stderr when not silent).
+- `--force` continues after statement errors and exits 1 at the end.
   `--delimiter` accepts a multi-character terminator outside quotes and
   comments.
 - `-w/--password-file` reads the password from a file (the file must not also
   be passed with `-p`). A warning is printed when the file is accessible by
   other users.
-- Unsupported JDBC URL options such as `serviceDiscoveryMode=zooKeeper`,
-  `ssl=true`, `transportMode=http` and `principal=...` are rejected with an
-  explicit error. `;hiveconf:KEY=VALUE` and `;hivevar:NAME=VALUE` URL parameters
-  are accepted.
+- Unsupported JDBC URL options such as `serviceDiscoveryMode=zooKeeper` and
+  `principal=...` are rejected with an explicit error. `;transportMode=`,
+  `;httpPath=`, `;ssl=`, `;hiveconf:KEY=VALUE`, and `;hivevar:NAME=VALUE` URL
+  parameters are accepted.
 
 ## Output
 
@@ -289,6 +322,8 @@ Meta commands:
 !set fetchsize 500
 !set verbose on|off
 !set timing on|off
+!set logs on|off
+!set progress on|off
 !set header on|off
 !set nullstring <s>
 !set delimiter STR
@@ -296,6 +331,8 @@ Meta commands:
 !fetchsize N
 !verbose on|off
 !timing on|off
+!logs on|off
+!progress on|off
 !help
 !quit
 ```
@@ -391,13 +428,13 @@ The IDL is `internal/tcliservice/TCLIService.thrift` (Apache Hive 4.0.0).
 
 ## Limitations
 
-- No Kerberos/GSSAPI, HTTP transport, TLS, or custom SASL mechanisms.
+- No Kerberos/GSSAPI, ZooKeeper service discovery, or custom SASL mechanisms.
 - Complex type metadata from HiveServer2 is a primitive `ARRAY`/`MAP`/`STRUCT`
   entry, so the CLI displays those names rather than `ARRAY<STRING>`.
 - Table and vertical output buffer the full result set unless `--stream` is
   used; CSV, TSV, JSON and JSONL stream.
-- No SQL parser, autocomplete, or syntax highlighting; statements are sent to
-  the server as written.
+- No SQL parser or tab autocomplete; statements are sent to the server as
+  written.
 - No Kerberos means this cannot connect to most Kerberized production clusters.
 
 ## Community and contributing

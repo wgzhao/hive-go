@@ -40,7 +40,7 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 
 	proto, fallback := requestedProtocol(cfg.Protocol)
 	if err := c.openSession(ctx, proto); err != nil {
-		if cfg.Auth == AuthNosASL && errors.Is(err, io.EOF) {
+		if cfg.Transport == TransportBinary && cfg.Auth == AuthNosASL && errors.Is(err, io.EOF) {
 			err = fmt.Errorf("%w (the server may require SASL; try --auth none)", err)
 		}
 		if !fallback || !isProtocolError(err) {
@@ -77,6 +77,11 @@ func (c *Client) connect(ctx context.Context) error {
 		Host:           c.cfg.Host,
 		Port:           c.cfg.Port,
 		Auth:           transport.AuthMode(c.cfg.Auth),
+		Transport:      transport.TransportMode(c.cfg.Transport),
+		HTTPPath:       c.cfg.HTTPPath,
+		SSL:            c.cfg.SSL,
+		SSLCAFile:      c.cfg.SSLCAFile,
+		SSLInsecure:    c.cfg.SSLInsecure,
 		Username:       c.cfg.Username,
 		Password:       c.cfg.Password,
 		ConnectTimeout: c.cfg.ConnectTimeout,
@@ -209,6 +214,18 @@ func (c *Client) SetFetchSize(n int) {
 // disables them.
 func (c *Client) SetLogf(fn func(format string, args ...any)) {
 	c.cfg.Logf = fn
+}
+
+// SetOperationLogFunc enables or disables server operation log callbacks.
+// Passing nil disables operation log fetching.
+func (c *Client) SetOperationLogFunc(fn func(lines []string)) {
+	c.cfg.OperationLogFunc = fn
+}
+
+// SetProgressFunc enables or disables server progress callbacks.
+// Passing nil disables progress callbacks.
+func (c *Client) SetProgressFunc(fn func(ProgressUpdate)) {
+	c.cfg.ProgressFunc = fn
 }
 
 func (c *Client) logf(format string, args ...any) {

@@ -11,14 +11,18 @@ import (
 // variables holds the client-side values used for ${...} substitution in SQL
 // scripts and meta commands.
 type variables struct {
-	hivevar  map[string]string
-	hiveconf map[string]string
+	hivevar    map[string]string
+	hiveconf   map[string]string
+	system     map[string]string
+	substitute bool
 }
 
 func newVariables() *variables {
 	return &variables{
-		hivevar:  map[string]string{},
-		hiveconf: map[string]string{},
+		hivevar:    map[string]string{},
+		hiveconf:   map[string]string{},
+		system:     map[string]string{},
+		substitute: true,
 	}
 }
 
@@ -31,8 +35,75 @@ func (v *variables) add(pairs []string, target map[string]string) error {
 			return fmt.Errorf("expected NAME=VALUE, got %q", pair)
 		}
 		target[key] = value
+		if strings.EqualFold(key, "hive.variable.substitute") {
+			v.updateSubstitute(value)
+		}
 	}
 	return nil
+}
+
+// seedHiveConf copies default properties (for example from hive-site.xml) into
+// the hiveconf lookup table without overwriting higher-precedence values.
+func (v *variables) seedHiveConf(props map[string]string) {
+	for k, val := range props {
+		v.hiveconf[k] = val
+		if strings.EqualFold(k, "hive.variable.substitute") {
+			v.updateSubstitute(val)
+		}
+	}
+}
+
+func (v *variables) updateSubstitute(value string) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "false", "0", "off", "no":
+		v.substitute = false
+	case "true", "1", "on", "yes":
+		v.substitute = true
+	}
+}
+
+// applySetStatement updates client-side variable maps when a Hive SET
+// assignment succeeds on the server.
+func (v *variables) applySetStatement(statement string) {
+	s := stripLeadingComments(statement)
+	if len(s) < 4 {
+		return
+	}
+	if !strings.EqualFold(s[:3], "set") || !isWhitespace(s[3]) {
+		return
+	}
+	rest := strings.TrimSpace(s[3:])
+	lhs, rhs, ok := strings.Cut(rest, "=")
+	if !ok {
+		return
+	}
+	lhs = strings.TrimSpace(lhs)
+	rhs = strings.TrimSpace(rhs)
+	if lhs == "" {
+		return
+	}
+
+	prefix := ""
+	name := lhs
+	if idx := strings.IndexByte(lhs, ':'); idx >= 0 {
+		prefix = strings.ToLower(strings.TrimSpace(lhs[:idx]))
+		name = strings.TrimSpace(lhs[idx+1:])
+	}
+	if name == "" {
+		return
+	}
+
+	switch prefix {
+	case "hivevar":
+		v.hivevar[name] = rhs
+	case "", "hiveconf":
+		v.hiveconf[name] = rhs
+		if strings.EqualFold(name, "hive.variable.substitute") {
+			v.updateSubstitute(rhs)
+		}
+	case "system":
+		v.system[name] = rhs
+	}
 }
 
 // variableError marks a substitution failure as a usage/configuration error.
@@ -49,9 +120,10 @@ func variableErrorf(format string, args ...any) error {
 // expand substitutes ${hivevar:name}, ${hiveconf:name}, ${env:NAME},
 // ${system:name} and bare ${name} (a hivevar) in s. A backslash before the
 // opening "${" escapes the reference. Undefined variables are an error rather
-// than silently expanding to an empty string.
+// than silently expanding to an empty string. When hive.variable.substitute is
+// false, s is returned unchanged.
 func (v *variables) expand(s string) (string, error) {
-	if !strings.Contains(s, "${") {
+	if !v.substitute || !strings.Contains(s, "${") {
 		return s, nil
 	}
 	var b strings.Builder
@@ -118,6 +190,9 @@ func (v *variables) resolve(expr string) (string, error) {
 		}
 		return value, nil
 	case "system":
+		if value, ok := v.system[name]; ok {
+			return value, nil
+		}
 		value, ok := systemProperty(name)
 		if !ok {
 			return "", variableErrorf("unknown system property %q", name)

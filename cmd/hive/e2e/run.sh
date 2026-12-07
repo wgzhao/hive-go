@@ -422,10 +422,116 @@ url_error_case() {
 url_error_case url_zk \
   "jdbc:hive2://$HOST:$PORT/default;serviceDiscoveryMode=zooKeeper;zooKeeperNamespace=hiveserver2" \
   "ZooKeeper service discovery"
-url_error_case url_ssl "hive2://$HOST:$PORT/default;ssl=true" "SSL is not supported"
-url_error_case url_http "hive2://$HOST:$PORT/default;transportMode=http" "transport mode"
+url_error_case url_ssl_invalid "hive2://$HOST:$PORT/default;ssl=maybe" "URL ssl"
+url_error_case url_http_invalid "hive2://$HOST:$PORT/default;transportMode=bogus" "unsupported transport mode"
 url_error_case url_principal "hive2://$HOST:$PORT/default;principal=hive/_HOST@EXAMPLE.COM" "Kerberos"
 url_error_case url_multihost "hive2://$HOST,$HOST:$PORT/default" "multiple hosts"
+
+# TLS and HTTP transport options are valid configuration and must fail at the
+# transport/connection layer (exit 1) against a plain binary server, not as
+# usage errors (exit 2).
+if run_case transport_ssl_connect 1 \
+  "'$BIN' -u 'hive2://$HOST:$PORT/default;ssl=true' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
+  record transport_ssl_connect PASS 1
+fi
+if run_case transport_http_connect 1 \
+  "'$BIN' -u 'hive2://$HOST:$PORT/default;transportMode=http;httpPath=cliservice' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
+  record transport_http_connect PASS 1
+fi
+
+# Dynamic SET synchronization with ${hivevar:...}, ${hiveconf:...}, and
+# hive.variable.substitute toggle.
+cat > "$ARTIFACTS/sql/dynamic_set.sql" <<'SQL'
+SET hivevar:a = hello;
+SET hivevar:b = ${hivevar:a}_world;
+SELECT '${hivevar:b}' AS v;
+SET hiveconf:dyn.prop = 42;
+SELECT '${hiveconf:dyn.prop}' AS c;
+SET hive.variable.substitute = false;
+SELECT '${not_expanded}' AS lit;
+SET hive.variable.substitute = true;
+SELECT '${hivevar:a}' AS restored;
+SQL
+if run_case dynamic_set 0 \
+  "hive_cmd -S --output-format csv --no-header -f '$ARTIFACTS/sql/dynamic_set.sql'"; then
+  ddir="$ARTIFACTS/cases/dynamic_set"
+  if [ "$(cat "$ddir/stdout")" = "$(printf 'hello_world\n42\n${not_expanded}\nhello')" ] &&
+     [ ! -s "$ddir/stderr" ]; then
+    record dynamic_set PASS 0
+  else
+    printf 'unexpected dynamic_set output\n' >> "$ddir/failure"
+    record dynamic_set FAIL 0
+  fi
+fi
+
+# Classic Hive CLI compatibility: repeatable -e, --define, -S, bare source,
+# and bare quit; / exit;.
+echo "SELECT '\${hivevar:tag}' AS src_tag;" > "$ARTIFACTS/sql/classic_src.sql"
+if run_case classic_compat 0 \
+  "hive_cmd -S --output-format csv --no-header --define tag=from_define -e 'SELECT 1 AS a' -e 'source $ARTIFACTS/sql/classic_src.sql; quit; SELECT 999 AS skipped;'"; then
+  cdir="$ARTIFACTS/cases/classic_compat"
+  if [ "$(cat "$cdir/stdout")" = "$(printf '1\nfrom_define')" ] &&
+     ! grep -q '999' "$cdir/stdout"; then
+    record classic_compat PASS 0
+  else
+    printf 'unexpected classic_compat output\n' >> "$cdir/failure"
+    record classic_compat FAIL 0
+  fi
+fi
+
+# Automatic .hiverc loading ($HIVE_CONF_DIR/.hiverc and ~/.hiverc), --no-hiverc,
+# and repeatable -i init files.
+mkdir -p "$ARTIFACTS/rc-conf" "$ARTIFACTS/rc-home"
+printf 'SET hivevar:gvar=global_rc;\n' > "$ARTIFACTS/rc-conf/.hiverc"
+printf 'SET hivevar:uvar=user_rc;\n' > "$ARTIFACTS/rc-home/.hiverc"
+if run_case hiverc_auto 0 \
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -e \"SELECT '\${hivevar:gvar}', '\${hivevar:uvar}'\""; then
+  if [ "$(cat "$ARTIFACTS/cases/hiverc_auto/stdout")" = "global_rc,user_rc" ]; then
+    record hiverc_auto PASS 0
+  else
+    record hiverc_auto FAIL 0
+  fi
+fi
+if run_case hiverc_disabled 2 \
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -e \"SELECT '\${hivevar:uvar}'\""; then
+  if grep -q 'undefined variable' "$ARTIFACTS/cases/hiverc_disabled/stderr"; then
+    record hiverc_disabled PASS 2
+  else
+    record hiverc_disabled FAIL 2
+  fi
+fi
+printf 'SET hivevar:i1=first;\n' > "$ARTIFACTS/sql/init1.sql"
+printf 'SET hivevar:i2=second;\n' > "$ARTIFACTS/sql/init2.sql"
+if run_case init_repeatable 0 \
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -i '$ARTIFACTS/sql/init1.sql' -i '$ARTIFACTS/sql/init2.sql' -e \"SELECT '\${hivevar:i1}', '\${hivevar:i2}'\""; then
+  if [ "$(cat "$ARTIFACTS/cases/init_repeatable/stdout")" = "first,second" ]; then
+    record init_repeatable PASS 0
+  else
+    record init_repeatable FAIL 0
+  fi
+fi
+
+# Live server operation logs (--show-logs) and suppression with -S.
+if run_case show_logs 0 \
+  "hive_cmd -d '$DB' --show-logs --output-format csv --no-header -e 'SELECT count(*) FROM e2e_types'"; then
+  ldir="$ARTIFACTS/cases/show_logs"
+  if [ "$(cat "$ldir/stdout")" = "22" ] && grep -qi 'INFO' "$ldir/stderr"; then
+    record show_logs PASS 0
+  else
+    printf 'unexpected show_logs output/stderr\n' >> "$ldir/failure"
+    record show_logs FAIL 0
+  fi
+fi
+if run_case show_logs_silent 0 \
+  "hive_cmd -d '$DB' --show-logs -S --output-format csv --no-header -e 'SELECT count(*) FROM e2e_types'"; then
+  lsdir="$ARTIFACTS/cases/show_logs_silent"
+  if [ "$(cat "$lsdir/stdout")" = "22" ] && [ ! -s "$lsdir/stderr" ]; then
+    record show_logs_silent PASS 0
+  else
+    printf 'expected empty stderr with -S\n' >> "$lsdir/failure"
+    record show_logs_silent FAIL 0
+  fi
+fi
 
 printf 'ignored\n' > "$ARTIFACTS/pw"
 chmod 600 "$ARTIFACTS/pw"

@@ -5,6 +5,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Pure-Go TLS (`--ssl`, `--ssl-ca`, `--ssl-insecure`, `;ssl=true`,
+  `hive.server2.use.SSL`) and HTTP/HTTPS transport (`--transport http`,
+  `--http-path`, `;transportMode=http`, `;httpPath=...`,
+  `hive.server2.transport.mode`, `hive.server2.thrift.http.port`,
+  `hive.server2.thrift.http.path`) using Go's standard library.
+- Live server operation log streaming (`--show-logs`, `!logs`, `!set logs`,
+  `Config.OperationLogFunc`) via `FetchResults(fetchType=1)` and live query
+  progress reporting (`--progress auto|always|never`, `!progress`,
+  `!set progress`, `Config.ProgressFunc`) via `TProgressUpdateResp`.
+- Dynamic `SET` synchronization for `SET hivevar:...`, `SET hiveconf:...`,
+  `SET system:...`, and `SET hive.variable.substitute=true|false`, with
+  per-statement variable expansion and `hive-site.xml` seeding for
+  `${hiveconf:...}`.
+- Classic Hive 3.x CLI compatibility: `-S` short flag for `--silent`,
+  `--define K=V` alias for `--hivevar`, repeatable `-e`/`-i`, automatic
+  `$HIVE_CONF_DIR/.hiverc` and `~/.hiverc` loading (`--no-hiverc` to skip),
+  and bare `quit;`, `exit;`, and `source <file>;` statements without `!`.
+- REPL SQL syntax highlighting (`--color auto|always|never`, `NO_COLOR`).
+
 ## [0.2.0] - 2026-11-07
 
 ### Added

@@ -1,8 +1,8 @@
 // Package hive implements a small, dependency-light HiveServer2 client.
 //
-// It speaks the Thrift TCLIService protocol directly (binary transport) and
-// supports NONE, NOSASL and LDAP authentication. Kerberos, HTTP transport and
-// TLS are intentionally out of scope for this version.
+// It speaks the Thrift TCLIService protocol directly (binary or HTTP
+// transport, with optional TLS) and supports NONE, NOSASL and LDAP
+// authentication. Kerberos and ZooKeeper discovery are out of scope.
 package hive
 
 import (
@@ -25,6 +25,16 @@ const (
 	AuthLDAP AuthMode = "ldap"
 )
 
+// TransportMode selects the HiveServer2 Thrift transport mode.
+type TransportMode string
+
+const (
+	// TransportBinary uses Thrift over TCP (SASL PLAIN or NOSASL).
+	TransportBinary TransportMode = "binary"
+	// TransportHTTP uses Thrift over HTTP/HTTPS POST requests.
+	TransportHTTP TransportMode = "http"
+)
+
 // Protocol selects the TCLIService protocol version requested from the server.
 const (
 	ProtocolAuto = "auto"
@@ -32,14 +42,29 @@ const (
 	ProtocolV6   = "v6"
 )
 
+// ProgressUpdate holds a server-reported query progress snapshot.
+type ProgressUpdate struct {
+	Headers       []string
+	Rows          [][]string
+	Percentage    float64 // 0..100
+	Status        string
+	FooterSummary string
+	StartTime     int64
+}
+
 // Config describes a HiveServer2 connection and client defaults.
 type Config struct {
-	Host     string
-	Port     int
-	Database string
-	Auth     AuthMode
-	Username string
-	Password string
+	Host        string
+	Port        int
+	Database    string
+	Auth        AuthMode
+	Transport   TransportMode
+	HTTPPath    string
+	SSL         bool
+	SSLCAFile   string
+	SSLInsecure bool
+	Username    string
+	Password    string
 
 	FetchSize int
 
@@ -63,14 +88,41 @@ type Config struct {
 	// operation state and server progress). It must be safe to call from
 	// the goroutine executing the statement.
 	Logf func(format string, args ...any)
+
+	// OperationLogFunc, when set, receives server-side operation log lines
+	// fetched via FetchResults(fetchType=1) while a statement executes.
+	OperationLogFunc func(lines []string)
+
+	// ProgressFunc, when set, receives server progress snapshots from
+	// GetOperationStatus while a statement executes.
+	ProgressFunc func(ProgressUpdate)
 }
 
 func (c *Config) normalize() error {
 	if c.Host == "" {
 		c.Host = "localhost"
 	}
+
+	c.Transport = TransportMode(strings.ToLower(strings.TrimSpace(string(c.Transport))))
+	if c.Transport == "" {
+		c.Transport = TransportBinary
+	}
+	switch c.Transport {
+	case TransportBinary:
+	case TransportHTTP:
+		if strings.TrimSpace(c.HTTPPath) == "" {
+			c.HTTPPath = "cliservice"
+		}
+	default:
+		return fmt.Errorf("unsupported transport %q (use binary or http)", c.Transport)
+	}
+
 	if c.Port == 0 {
-		c.Port = 10000
+		if c.Transport == TransportHTTP {
+			c.Port = 10001
+		} else {
+			c.Port = 10000
+		}
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		return fmt.Errorf("invalid port %d", c.Port)

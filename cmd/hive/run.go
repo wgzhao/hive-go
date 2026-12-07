@@ -18,10 +18,18 @@ import (
 // Individual errors have already been printed.
 var errScriptFailed = errors.New("one or more statements failed")
 
+// errQuit signals a clean early exit from a script or REPL (quit;/exit;).
+var errQuit = errors.New("quit")
+
 // runScript executes a script from -e, -f, stdin, an init file or !run. It
 // supports SQL statements terminated by the configured delimiter plus
 // REPL-style "!" meta commands.
 func (s *replState) runScript(ctx context.Context, script string, force bool) error {
+	_, err := s.runScriptWithOpts(ctx, script, force, false)
+	return err
+}
+
+func (s *replState) runScriptWithOpts(ctx context.Context, script string, force, quietEmpty bool) (bool, error) {
 	previousForce := s.scriptForce
 	s.scriptForce = force
 	defer func() { s.scriptForce = previousForce }()
@@ -53,25 +61,26 @@ func (s *replState) runScript(ctx context.Context, script string, force bool) er
 	}
 
 	for scanner.Scan() {
-		line, err := s.vars.expand(scanner.Text())
-		if err != nil {
-			return err
-		}
+		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
 		if pending.Len() == 0 && trimmed == "" {
 			continue
 		}
 		if pending.Len() == 0 && strings.HasPrefix(trimmed, "!") {
+			expanded, err := s.vars.expand(trimmed)
+			if err != nil {
+				return false, err
+			}
 			executed = true
-			quit, err := s.handleMeta(ctx, trimmed)
+			quit, err := s.handleMeta(ctx, expanded)
 			if err != nil {
 				if handleError(err) {
-					return err
+					return false, err
 				}
 				continue
 			}
 			if quit {
-				return failedOrNil(failed)
+				return true, failedOrNil(failed)
 			}
 			continue
 		}
@@ -85,25 +94,31 @@ func (s *replState) runScript(ctx context.Context, script string, force bool) er
 		executed = true
 		subFailed, err := s.executeScriptStatements(ctx, statement, force)
 		failed = failed || subFailed
+		if errors.Is(err, errQuit) {
+			return true, failedOrNil(failed)
+		}
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read script: %w", err)
+		return false, fmt.Errorf("read script: %w", err)
 	}
 	if strings.TrimSpace(pending.String()) != "" {
 		executed = true
 		subFailed, err := s.executeScriptStatements(ctx, pending.String(), force)
 		failed = failed || subFailed
+		if errors.Is(err, errQuit) {
+			return true, failedOrNil(failed)
+		}
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	if !executed && !s.silent {
+	if !executed && !s.silent && !quietEmpty {
 		fmt.Fprintln(os.Stderr, "No statements to execute")
 	}
-	return failedOrNil(failed)
+	return false, failedOrNil(failed)
 }
 
 func failedOrNil(failed bool) error {
@@ -116,7 +131,12 @@ func failedOrNil(failed bool) error {
 // runStatement executes one statement and writes its result set.
 func runStatement(ctx context.Context, client *hive.Client, statement string, opts *resolvedOptions, out io.Writer) (int, error) {
 	start := time.Now()
+	reporter := newQueryReporter(os.Stderr, opts.showLogs && !opts.silent, opts.showProgress && !opts.silent)
+	reporter.attach(client)
+	defer reporter.detach(client)
+
 	result, err := client.Execute(ctx, statement)
+	reporter.clearProgress()
 	if err != nil {
 		return 0, err
 	}
@@ -188,11 +208,11 @@ func oneLine(s string) string {
 }
 
 func parseUse(statement string) (string, bool) {
-	s := strings.TrimSpace(statement)
+	s := strings.TrimSpace(stripLeadingComments(statement))
 	if len(s) < 4 {
 		return "", false
 	}
-	if !strings.EqualFold(s[:3], "use") || (s[3] != ' ' && s[3] != '\t' && s[3] != '\n' && s[3] != '\r') {
+	if !strings.EqualFold(s[:3], "use") || !isWhitespace(s[3]) {
 		return "", false
 	}
 	rest := strings.TrimSpace(s[3:])
@@ -223,4 +243,51 @@ func parseUse(statement string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+func parseClassicCommand(statement string) (cmd, arg string, ok bool) {
+	s := strings.TrimSpace(stripLeadingComments(statement))
+	if strings.EqualFold(s, "quit") || strings.EqualFold(s, "exit") {
+		return "quit", "", true
+	}
+	if len(s) > 6 && strings.EqualFold(s[:6], "source") && isWhitespace(s[6]) {
+		path := strings.TrimSpace(s[6:])
+		if path != "" {
+			return "source", path, true
+		}
+	}
+	return "", "", false
+}
+
+func isBareQuit(trimmed, delimiter string) bool {
+	s := strings.TrimSpace(trimmed)
+	if delimiter != "" {
+		s = strings.TrimSpace(strings.TrimSuffix(s, delimiter))
+	}
+	return strings.EqualFold(s, "quit") || strings.EqualFold(s, "exit")
+}
+
+func stripLeadingComments(s string) string {
+	for {
+		s = strings.TrimLeft(s, " \t\r\n")
+		if strings.HasPrefix(s, "--") {
+			if idx := strings.IndexByte(s, '\n'); idx >= 0 {
+				s = s[idx+1:]
+				continue
+			}
+			return ""
+		}
+		if strings.HasPrefix(s, "/*") {
+			if idx := strings.Index(s[2:], "*/"); idx >= 0 {
+				s = s[idx+4:]
+				continue
+			}
+			return ""
+		}
+		return s
+	}
+}
+
+func isWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\r' || b == '\n'
 }
