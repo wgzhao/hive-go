@@ -28,34 +28,41 @@ type Client struct {
 	closeErr  error
 }
 
-// Connect opens a TCP connection and a HiveServer2 session.
+// Connect opens a transport connection and a HiveServer2 session. When
+// Config.Hosts lists multiple endpoints, they are tried in order until one
+// succeeds.
 func Connect(ctx context.Context, cfg Config) (*Client, error) {
 	if err := cfg.normalize(); err != nil {
 		return nil, err
 	}
+	endpoints := cfg.endpoints()
 	c := &Client{cfg: cfg}
-	if err := c.connect(ctx); err != nil {
-		return nil, err
-	}
 
-	proto, fallback := requestedProtocol(cfg.Protocol)
-	if err := c.openSession(ctx, proto); err != nil {
-		if cfg.Transport == TransportBinary && cfg.Auth == AuthNosASL && errors.Is(err, io.EOF) {
-			err = fmt.Errorf("%w (the server may require SASL; try --auth none)", err)
-		}
-		if !fallback || !isProtocolError(err) {
-			_ = c.disconnect()
+	var lastErr error
+	var lastEP endpoint
+	connected := false
+	for i, ep := range endpoints {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		// Reconnect so the V6 handshake starts from a clean stream.
-		_ = c.disconnect()
-		if err := c.connect(ctx); err != nil {
-			return nil, err
+		c.cfg.Host = ep.host
+		c.cfg.Port = ep.port
+		if err := c.connectAndOpenSession(ctx); err != nil {
+			lastErr = err
+			lastEP = ep
+			if i+1 < len(endpoints) {
+				c.logf("failed to connect to %s:%d (%v); trying next host", ep.host, ep.port, err)
+			}
+			continue
 		}
-		if err := c.openSession(ctx, tcliservice.TProtocolVersion_HIVE_CLI_SERVICE_PROTOCOL_V6); err != nil {
-			_ = c.disconnect()
-			return nil, err
+		connected = true
+		break
+	}
+	if !connected {
+		if len(endpoints) == 1 {
+			return nil, lastErr
 		}
+		return nil, fmt.Errorf("all %d hosts failed (last %s:%d): %w", len(endpoints), lastEP.host, lastEP.port, lastErr)
 	}
 
 	if cfg.Database != "" && !strings.EqualFold(cfg.Database, "default") {
@@ -70,6 +77,33 @@ func Connect(ctx context.Context, cfg Config) (*Client, error) {
 		}
 	}
 	return c, nil
+}
+
+func (c *Client) connectAndOpenSession(ctx context.Context) error {
+	if err := c.connect(ctx); err != nil {
+		return err
+	}
+
+	proto, fallback := requestedProtocol(c.cfg.Protocol)
+	if err := c.openSession(ctx, proto); err != nil {
+		if c.cfg.Transport == TransportBinary && c.cfg.Auth == AuthNosASL && errors.Is(err, io.EOF) {
+			err = fmt.Errorf("%w (the server may require SASL; try --auth none)", err)
+		}
+		if !fallback || !isProtocolError(err) {
+			_ = c.disconnect()
+			return err
+		}
+		// Reconnect so the V6 handshake starts from a clean stream.
+		_ = c.disconnect()
+		if err := c.connect(ctx); err != nil {
+			return err
+		}
+		if err := c.openSession(ctx, tcliservice.TProtocolVersion_HIVE_CLI_SERVICE_PROTOCOL_V6); err != nil {
+			_ = c.disconnect()
+			return err
+		}
+	}
+	return nil
 }
 
 func (c *Client) connect(ctx context.Context) error {
@@ -115,8 +149,15 @@ func (c *Client) openSession(ctx context.Context, proto tcliservice.TProtocolVer
 	password := c.cfg.Password
 	req.Username = &username
 	req.Password = &password
-	if len(c.cfg.SessionConfig) > 0 {
-		req.Configuration = c.cfg.SessionConfig
+	if len(c.cfg.SessionConfig) > 0 || c.cfg.ProxyUser != "" {
+		conf := make(map[string]string, len(c.cfg.SessionConfig)+1)
+		for k, v := range c.cfg.SessionConfig {
+			conf[k] = v
+		}
+		if c.cfg.ProxyUser != "" {
+			conf["hive.server2.proxy.user"] = c.cfg.ProxyUser
+		}
+		req.Configuration = conf
 	}
 
 	resp, err := c.tc.OpenSession(ctx, req)

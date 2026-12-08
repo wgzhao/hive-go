@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -21,20 +22,25 @@ type resolvedOptions struct {
 	initFiles   []string
 	noHiveRC    bool
 	hiveConfDir string
+	beeline     *hiveconf.BeelineConfig
 
-	format         string
-	nullString     string
-	noHeader       bool
-	verbose        bool
-	timing         bool
-	silent         bool
-	showLogs       bool
-	showProgress   bool
-	force          bool
-	delimiter      string
-	stream         bool
-	maxColumnWidth int
-	binaryFormat   string
+	format          string
+	delimiterForDSV string
+	outputFile      string
+	nullString      string
+	noHeader        bool
+	verbose         bool
+	timing          bool
+	silent          bool
+	showLogs        bool
+	showProgress    bool
+	force           bool
+	delimiter       string
+	stream          bool
+	maxColumnWidth  int
+	maxWidth        int
+	autoWidth       bool
+	binaryFormat    string
 
 	historyFile string
 	noHistory   bool
@@ -46,13 +52,16 @@ type resolvedOptions struct {
 type urlOptions struct {
 	host      string
 	port      int
+	hosts     []string
 	database  string
 	username  string
 	password  string
+	proxyUser string
 	auth      string
 	transport string
 	httpPath  string
 	ssl       *bool
+	saslQop   string
 	hiveconf  []string
 	hivevar   []string
 }
@@ -91,6 +100,33 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	}
 	if o.maxColumnWidth < 0 {
 		return nil, fmt.Errorf("--max-column-width must be zero or positive")
+	}
+
+	maxWidth, autoWidth, err := parseMaxWidth(o.maxWidth)
+	if err != nil {
+		return nil, fmt.Errorf("--max-width: %w", err)
+	}
+
+	rawDSVDelimiter := o.delimiterForDSV
+	if !o.delimiterForDSVSet {
+		if v := os.Getenv("HIVE_DELIMITER_FOR_DSV"); v != "" {
+			rawDSVDelimiter = v
+		}
+	}
+	dsvDelimiter, err := parseDSVDelimiter(rawDSVDelimiter)
+	if err != nil {
+		return nil, fmt.Errorf("--delimiter-for-dsv: %w", err)
+	}
+
+	format := o.format
+	if !o.formatSet {
+		if v := os.Getenv("HIVE_OUTPUT_FORMAT"); v != "" {
+			format = v
+		}
+	}
+	format = strings.ToLower(strings.TrimSpace(format))
+	if format == "" {
+		format = "table"
 	}
 
 	binaryFormat := strings.ToLower(strings.TrimSpace(o.binaryFormat))
@@ -141,32 +177,34 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	}
 
 	res := &resolvedOptions{
-		execute:        o.execute,
-		file:           o.file,
-		initFiles:      o.initFiles,
-		noHiveRC:       o.noHiveRC,
-		format:         strings.ToLower(strings.TrimSpace(o.format)),
-		nullString:     nullString,
-		noHeader:       o.noHeader,
-		verbose:        o.verbose,
-		timing:         o.timing,
-		silent:         o.silent,
-		showLogs:       showLogs,
-		showProgress:   showProgress,
-		force:          o.force,
-		delimiter:      delimiter,
-		stream:         o.stream,
-		maxColumnWidth: o.maxColumnWidth,
-		binaryFormat:   binaryFormat,
-		noHistory:      o.noHistory,
-		historyFile:    o.historyFile,
-		highlight:      highlight,
-		vars:           newVariables(),
+		execute:         o.execute,
+		file:            o.file,
+		initFiles:       o.initFiles,
+		noHiveRC:        o.noHiveRC,
+		format:          format,
+		delimiterForDSV: dsvDelimiter,
+		outputFile:      o.outputFile,
+		nullString:      nullString,
+		noHeader:        o.noHeader,
+		verbose:         o.verbose,
+		timing:          o.timing,
+		silent:          o.silent,
+		showLogs:        showLogs,
+		showProgress:    showProgress,
+		force:           o.force,
+		delimiter:       delimiter,
+		stream:          o.stream,
+		maxColumnWidth:  o.maxColumnWidth,
+		maxWidth:        maxWidth,
+		autoWidth:       autoWidth,
+		binaryFormat:    binaryFormat,
+		noHistory:       o.noHistory,
+		historyFile:     o.historyFile,
+		highlight:       highlight,
+		vars:            newVariables(),
 	}
-	switch res.format {
-	case "table", "vertical", "csv", "tsv", "json", "jsonl":
-	default:
-		return nil, fmt.Errorf("unsupported output format %q (use table, vertical, csv, tsv, json or jsonl)", o.format)
+	if !isValidOutputFormat(res.format) {
+		return nil, fmt.Errorf("unsupported output format %q (use table, vertical, csv, tsv, dsv, json or jsonl)", format)
 	}
 
 	cfg := hive.Config{
@@ -193,6 +231,10 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	res.vars.seedHiveConf(site)
 
 	var siteBinaryPort, siteHTTPPort int
+	var siteSaslQop string
+	if v := strings.TrimSpace(site["hive.server2.thrift.bind.host"]); isUsableBindHost(v) {
+		cfg.Host = v
+	}
 	if v := site["hive.server2.transport.mode"]; v != "" {
 		switch strings.ToLower(strings.TrimSpace(v)) {
 		case "binary", "all":
@@ -232,10 +274,34 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		}
 		cfg.Auth = auth
 	}
+	if v := strings.TrimSpace(site["hive.server2.thrift.sasl.qop"]); v != "" {
+		siteSaslQop = v
+	}
+
+	sessionConf := map[string]string{}
+
+	// Optional beeline-site.xml / beeline-hs2-connection.xml defaults and aliases.
+	beelineCfg, err := hiveconf.LoadBeeline(res.hiveConfDir)
+	if err != nil {
+		return nil, err
+	}
+	res.beeline = beelineCfg
+
+	if beelineCfg != nil {
+		if beelineCfg.DefaultURL != "" {
+			if err := applyURLString(beelineCfg.DefaultURL, &cfg, res.vars, sessionConf, &siteSaslQop, false); err != nil {
+				return nil, fmt.Errorf("beeline-site.xml default URL: %w", err)
+			}
+		}
+		if err := applyBeelineConnectionProps(beelineCfg.Properties, &cfg, res.vars, sessionConf, &siteSaslQop); err != nil {
+			return nil, fmt.Errorf("beeline-hs2-connection.xml: %w", err)
+		}
+	}
 
 	// Environment. URL-level values are applied after these.
 	if v := os.Getenv("HIVE_HOST"); v != "" {
 		cfg.Host = v
+		cfg.Hosts = nil
 	}
 	if v := os.Getenv("HIVE_PORT"); v != "" {
 		port, err := strconv.Atoi(v)
@@ -252,6 +318,9 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	}
 	if v := os.Getenv("HIVE_PASSWORD"); v != "" {
 		cfg.Password = v
+	}
+	if v := os.Getenv("HIVE_PROXY_USER"); v != "" {
+		cfg.ProxyUser = v
 	}
 	if v := os.Getenv("HIVE_AUTH"); v != "" {
 		auth, err := normalizeAuth(v)
@@ -306,70 +375,43 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		cfg.FetchSize = n
 	}
 
-	sessionConf := map[string]string{}
+	// Saved connection alias (--connection / HIVE_CONNECTION) or URL.
+	connAlias := o.connection
+	if connAlias == "" && o.url == "" {
+		connAlias = os.Getenv("HIVE_CONNECTION")
+	}
+	if connAlias != "" && o.url != "" {
+		return nil, fmt.Errorf("--url and --connection are mutually exclusive")
+	}
 
-	// URL (from --url or the environment).
 	rawURL := o.url
+	if connAlias != "" {
+		aliasURL, ok := res.beeline.LookupAlias(connAlias)
+		if !ok {
+			if names := res.beeline.AliasNames(); len(names) > 0 {
+				return nil, fmt.Errorf("unknown connection alias %q (available: %s)", connAlias, strings.Join(names, ", "))
+			}
+			return nil, fmt.Errorf("unknown connection alias %q (no aliases defined in beeline-site.xml or beeline-hs2-connection.xml)", connAlias)
+		}
+		rawURL = aliasURL
+	}
 	if rawURL == "" {
 		rawURL = os.Getenv("HIVE_SERVER2_URL")
 	}
 	if rawURL == "" {
 		rawURL = os.Getenv("HIVE_URL")
 	}
+	urlSaslQop := ""
 	if rawURL != "" {
-		u, err := parseURL(rawURL)
-		if err != nil {
+		if err := applyURLString(rawURL, &cfg, res.vars, sessionConf, &urlSaslQop, true); err != nil {
 			return nil, err
-		}
-		if u.host != "" {
-			cfg.Host = u.host
-		}
-		if u.port != 0 {
-			cfg.Port = u.port
-		}
-		if u.database != "" {
-			cfg.Database = u.database
-		}
-		if u.username != "" {
-			cfg.Username = u.username
-		}
-		if u.password != "" {
-			cfg.Password = u.password
-		}
-		if u.auth != "" {
-			auth, err := normalizeAuth(u.auth)
-			if err != nil {
-				return nil, fmt.Errorf("URL auth: %w", err)
-			}
-			cfg.Auth = auth
-		}
-		if u.transport != "" {
-			mode, err := normalizeTransport(u.transport)
-			if err != nil {
-				return nil, fmt.Errorf("URL transport: %w", err)
-			}
-			cfg.Transport = mode
-		}
-		if u.httpPath != "" {
-			cfg.HTTPPath = u.httpPath
-		}
-		if u.ssl != nil {
-			cfg.SSL = *u.ssl
-		}
-		if err := res.vars.add(u.hiveconf, res.vars.hiveconf); err != nil {
-			return nil, fmt.Errorf("URL hiveconf: %w", err)
-		}
-		if err := res.vars.add(u.hiveconf, sessionConf); err != nil {
-			return nil, fmt.Errorf("URL hiveconf: %w", err)
-		}
-		if err := res.vars.add(u.hivevar, res.vars.hivevar); err != nil {
-			return nil, fmt.Errorf("URL hivevar: %w", err)
 		}
 	}
 
 	// CLI flags have the highest precedence.
 	if o.host != "" {
 		cfg.Host = o.host
+		cfg.Hosts = nil
 	}
 	if o.port != 0 {
 		cfg.Port = o.port
@@ -382,6 +424,9 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	}
 	if o.password != "" {
 		cfg.Password = o.password
+	}
+	if o.proxyUser != "" {
+		cfg.ProxyUser = o.proxyUser
 	}
 	if o.auth != "" {
 		auth, err := normalizeAuth(o.auth)
@@ -444,8 +489,34 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	if err := res.vars.add(o.hivevar, res.vars.hivevar); err != nil {
 		return nil, fmt.Errorf("--hivevar: %w", err)
 	}
+	if cfg.ProxyUser != "" {
+		res.vars.hiveconf["hive.server2.proxy.user"] = cfg.ProxyUser
+	}
 	if len(sessionConf) > 0 {
 		cfg.SessionConfig = sessionConf
+	}
+
+	// Honor hive.cli.print.header from hive-site.xml / URL / --hiveconf unless
+	// --no-header was explicitly passed on the command line.
+	if !o.noHeader {
+		if v, ok := lookupCaseInsensitive(res.vars.hiveconf, "hive.cli.print.header"); ok {
+			if b, err := parseBoolSetting(v); err == nil {
+				res.noHeader = !b
+			}
+		}
+	}
+
+	// Fail fast if SASL QOP requires auth-int or auth-conf (not supported in
+	// SASL PLAIN binary mode).
+	if urlSaslQop != "" {
+		if err := validateSaslQop(urlSaslQop); err != nil {
+			return nil, fmt.Errorf("URL saslQop: %w", err)
+		}
+	}
+	if siteSaslQop != "" && cfg.Transport == hive.TransportBinary && cfg.Auth != hive.AuthNosASL {
+		if err := validateSaslQop(siteSaslQop); err != nil {
+			return nil, fmt.Errorf("hive.server2.thrift.sasl.qop: %w", err)
+		}
 	}
 	if o.verbose {
 		cfg.Logf = func(format string, args ...any) {
@@ -555,30 +626,61 @@ func parseURL(raw string) (*urlOptions, error) {
 	if strings.HasPrefix(lower, "jdbc:") {
 		raw = raw[len("jdbc:"):]
 	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return nil, fmt.Errorf("invalid URL %q: %w", raw, err)
+	schemeEnd := strings.Index(raw, "://")
+	if schemeEnd < 0 {
+		return nil, fmt.Errorf("invalid URL %q: missing scheme (use hive2:// or hive://)", raw)
 	}
-	scheme := strings.ToLower(u.Scheme)
+	scheme := strings.ToLower(raw[:schemeEnd])
 	switch scheme {
 	case "hive2", "hive":
 	default:
-		return nil, fmt.Errorf("unsupported URL scheme %q (use hive2:// or hive://)", u.Scheme)
-	}
-	if strings.Contains(u.Host, ",") {
-		return nil, fmt.Errorf("multiple hosts in URL are not supported; use a single host:port")
-	}
-	if u.Hostname() == "" {
-		return nil, fmt.Errorf("URL %q has no host", raw)
+		return nil, fmt.Errorf("unsupported URL scheme %q (use hive2:// or hive://)", raw[:schemeEnd])
 	}
 
-	out := &urlOptions{host: u.Hostname()}
-	if p := u.Port(); p != "" {
-		port, err := strconv.Atoi(p)
-		if err != nil {
-			return nil, fmt.Errorf("invalid port in URL: %w", err)
-		}
-		out.port = port
+	rest := raw[schemeEnd+3:]
+	authEnd := strings.IndexAny(rest, "/?;#")
+	var authority, suffix string
+	if authEnd < 0 {
+		authority = rest
+	} else {
+		authority = rest[:authEnd]
+		suffix = rest[authEnd:]
+	}
+
+	var userinfo, hostList string
+	if at := strings.LastIndexByte(authority, '@'); at >= 0 {
+		userinfo = authority[:at]
+		hostList = authority[at+1:]
+	} else {
+		hostList = authority
+	}
+
+	hosts, firstHost, firstPort, err := parseURLHostList(hostList)
+	if err != nil {
+		return nil, fmt.Errorf("URL %q: %w", raw, err)
+	}
+
+	synthetic := scheme + "://"
+	if userinfo != "" {
+		synthetic += userinfo + "@"
+	}
+	synthetic += "placeholder"
+	if suffix != "" && suffix[0] == ';' {
+		synthetic += "/" + suffix
+	} else {
+		synthetic += suffix
+	}
+	u, err := url.Parse(synthetic)
+	if err != nil {
+		return nil, fmt.Errorf("invalid URL %q: %w", raw, err)
+	}
+
+	out := &urlOptions{
+		host: firstHost,
+		port: firstPort,
+	}
+	if len(hosts) > 1 {
+		out.hosts = hosts
 	}
 	if u.User != nil {
 		out.username = u.User.Username()
@@ -596,6 +698,10 @@ func parseURL(raw string) (*urlOptions, error) {
 			out.username = value
 		case lowerKey == "password":
 			out.password = value
+		case lowerKey == "hive.server2.proxy.user":
+			out.proxyUser = value
+		case lowerKey == "sasl.qop" || lowerKey == "saslqop":
+			out.saslQop = value
 		case lowerKey == "transportmode" || lowerKey == "transport.mode":
 			if value != "" {
 				if _, err := normalizeTransport(value); err != nil {
@@ -615,10 +721,10 @@ func parseURL(raw string) (*urlOptions, error) {
 			}
 		case lowerKey == "servicediscoverymode":
 			if value != "" && !strings.EqualFold(value, "none") {
-				return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
+				return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host or comma-separated host list")
 			}
 		case lowerKey == "zookeepernamespace":
-			return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
+			return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host or comma-separated host list")
 		case lowerKey == "principal":
 			return fmt.Errorf("Kerberos authentication is not supported by this version")
 		case strings.HasPrefix(lowerKey, "hiveconf:"):
@@ -659,6 +765,351 @@ func parseURL(raw string) (*urlOptions, error) {
 		}
 	}
 	return out, nil
+}
+
+func parseURLHostList(hostList string) (hosts []string, firstHost string, firstPort int, err error) {
+	hostList = strings.TrimSpace(hostList)
+	if hostList == "" {
+		return nil, "", 0, fmt.Errorf("has no host")
+	}
+	rawParts := strings.Split(hostList, ",")
+	hosts = make([]string, 0, len(rawParts))
+	for i, part := range rawParts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, "", 0, fmt.Errorf("empty host entry in host list")
+		}
+		h, p, err := splitHostOptionalPort(part)
+		if err != nil {
+			return nil, "", 0, err
+		}
+		if i == 0 {
+			firstHost = h
+			firstPort = p
+		}
+		if p != 0 {
+			hosts = append(hosts, net.JoinHostPort(h, strconv.Itoa(p)))
+		} else {
+			hosts = append(hosts, h)
+		}
+	}
+	return hosts, firstHost, firstPort, nil
+}
+
+func splitHostOptionalPort(entry string) (string, int, error) {
+	if strings.HasPrefix(entry, "[") {
+		if h, pStr, err := net.SplitHostPort(entry); err == nil {
+			if h == "" {
+				return "", 0, fmt.Errorf("empty host in %q", entry)
+			}
+			p, err := strconv.Atoi(pStr)
+			if err != nil || p <= 0 || p > 65535 {
+				return "", 0, fmt.Errorf("invalid port in URL: %q", pStr)
+			}
+			return h, p, nil
+		}
+		if strings.HasSuffix(entry, "]") {
+			h := entry[1 : len(entry)-1]
+			if h == "" {
+				return "", 0, fmt.Errorf("empty host in %q", entry)
+			}
+			return h, 0, nil
+		}
+		return "", 0, fmt.Errorf("invalid host %q", entry)
+	}
+	if strings.Count(entry, ":") == 1 {
+		h, pStr, err := net.SplitHostPort(entry)
+		if err != nil || h == "" {
+			return "", 0, fmt.Errorf("invalid host %q", entry)
+		}
+		p, err := strconv.Atoi(pStr)
+		if err != nil || p <= 0 || p > 65535 {
+			return "", 0, fmt.Errorf("invalid port in URL: %q", pStr)
+		}
+		return h, p, nil
+	}
+	if strings.Contains(entry, ":") {
+		return "", 0, fmt.Errorf("invalid host %q (wrap IPv6 addresses in brackets)", entry)
+	}
+	return entry, 0, nil
+}
+
+func applyURLString(rawURL string, cfg *hive.Config, vars *variables, sessionConf map[string]string, saslQop *string, strictSaslQop bool) error {
+	u, err := parseURL(rawURL)
+	if err != nil {
+		return err
+	}
+	if len(u.hosts) > 1 {
+		cfg.Hosts = u.hosts
+		cfg.Host = u.host
+	} else {
+		cfg.Hosts = nil
+		if u.host != "" {
+			cfg.Host = u.host
+		}
+		if u.port != 0 {
+			cfg.Port = u.port
+		}
+	}
+	if u.database != "" {
+		cfg.Database = u.database
+	}
+	if u.username != "" {
+		cfg.Username = u.username
+	}
+	if u.password != "" {
+		cfg.Password = u.password
+	}
+	if u.proxyUser != "" {
+		cfg.ProxyUser = u.proxyUser
+	}
+	if u.auth != "" {
+		auth, err := normalizeAuth(u.auth)
+		if err != nil {
+			return fmt.Errorf("URL auth: %w", err)
+		}
+		cfg.Auth = auth
+	}
+	if u.transport != "" {
+		mode, err := normalizeTransport(u.transport)
+		if err != nil {
+			return fmt.Errorf("URL transport: %w", err)
+		}
+		cfg.Transport = mode
+	}
+	if u.httpPath != "" {
+		cfg.HTTPPath = u.httpPath
+	}
+	if u.ssl != nil {
+		cfg.SSL = *u.ssl
+	}
+	if u.saslQop != "" {
+		if strictSaslQop {
+			if err := validateSaslQop(u.saslQop); err != nil {
+				return fmt.Errorf("URL saslQop: %w", err)
+			}
+		}
+		if saslQop != nil {
+			*saslQop = u.saslQop
+		}
+	}
+	if err := vars.add(u.hiveconf, vars.hiveconf); err != nil {
+		return fmt.Errorf("URL hiveconf: %w", err)
+	}
+	if err := vars.add(u.hiveconf, sessionConf); err != nil {
+		return fmt.Errorf("URL hiveconf: %w", err)
+	}
+	if err := vars.add(u.hivevar, vars.hivevar); err != nil {
+		return fmt.Errorf("URL hivevar: %w", err)
+	}
+	return nil
+}
+
+func applyBeelineConnectionProps(props map[string]string, cfg *hive.Config, vars *variables, sessionConf map[string]string, saslQop *string) error {
+	if len(props) == 0 {
+		return nil
+	}
+	if rawURL := strings.TrimSpace(props["beeline.hs2.connection.url"]); rawURL != "" {
+		if err := applyURLString(rawURL, cfg, vars, sessionConf, saslQop, false); err != nil {
+			return err
+		}
+	}
+	if rawHosts := strings.TrimSpace(props["beeline.hs2.connection.hosts"]); rawHosts != "" {
+		hosts, firstHost, firstPort, err := parseURLHostList(rawHosts)
+		if err != nil {
+			return fmt.Errorf("beeline.hs2.connection.hosts: %w", err)
+		}
+		if len(hosts) > 1 {
+			cfg.Hosts = hosts
+			cfg.Host = firstHost
+		} else {
+			cfg.Hosts = nil
+			cfg.Host = firstHost
+			if firstPort != 0 {
+				cfg.Port = firstPort
+			}
+		}
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.database"]); v != "" {
+		cfg.Database = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.user"]); v != "" {
+		cfg.Username = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.password"]); v != "" {
+		cfg.Password = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.proxy.user"]); v != "" {
+		cfg.ProxyUser = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.auth"]); v != "" {
+		auth, err := normalizeAuth(v)
+		if err != nil {
+			return fmt.Errorf("beeline.hs2.connection.auth: %w", err)
+		}
+		cfg.Auth = auth
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.transportmode"]); v != "" {
+		mode, err := normalizeTransport(v)
+		if err != nil {
+			return fmt.Errorf("beeline.hs2.connection.transportMode: %w", err)
+		}
+		cfg.Transport = mode
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.httppath"]); v != "" {
+		cfg.HTTPPath = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.ssl"]); v != "" {
+		b, err := parseBoolSetting(v)
+		if err != nil {
+			return fmt.Errorf("beeline.hs2.connection.ssl: %w", err)
+		}
+		cfg.SSL = b
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.saslqop"]); v != "" && saslQop != nil {
+		*saslQop = v
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.hiveconf"]); v != "" {
+		pairs := splitSemicolonPairs(v)
+		if err := vars.add(pairs, vars.hiveconf); err != nil {
+			return fmt.Errorf("beeline.hs2.connection.hiveconf: %w", err)
+		}
+		if err := vars.add(pairs, sessionConf); err != nil {
+			return fmt.Errorf("beeline.hs2.connection.hiveconf: %w", err)
+		}
+	}
+	if v := strings.TrimSpace(props["beeline.hs2.connection.hivevar"]); v != "" {
+		pairs := splitSemicolonPairs(v)
+		if err := vars.add(pairs, vars.hivevar); err != nil {
+			return fmt.Errorf("beeline.hs2.connection.hivevar: %w", err)
+		}
+	}
+	return nil
+}
+
+func splitSemicolonPairs(s string) []string {
+	raw := strings.Split(s, ";")
+	out := make([]string, 0, len(raw))
+	for _, p := range raw {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func isUsableBindHost(host string) bool {
+	switch strings.TrimSpace(host) {
+	case "", "0.0.0.0", "::", "[::]", "*":
+		return false
+	default:
+		return true
+	}
+}
+
+func validateSaslQop(qop string) error {
+	switch strings.ToLower(strings.TrimSpace(qop)) {
+	case "", "auth":
+		return nil
+	case "auth-int", "auth-conf":
+		return fmt.Errorf("SASL QOP %q is not supported by this version (only auth is supported; use --transport http or configure auth QOP)", qop)
+	default:
+		return fmt.Errorf("unsupported SASL QOP %q (supported: auth)", qop)
+	}
+}
+
+func isValidOutputFormat(format string) bool {
+	switch format {
+	case "table", "vertical", "csv", "tsv", "dsv", "json", "jsonl":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseMaxWidth(spec string) (width int, auto bool, err error) {
+	s := strings.ToLower(strings.TrimSpace(spec))
+	switch s {
+	case "", "0", "off", "none", "false":
+		return 0, false, nil
+	case "auto", "terminal", "tty":
+		return 0, true, nil
+	default:
+		n, convErr := strconv.Atoi(s)
+		if convErr != nil || n < 0 {
+			return 0, false, fmt.Errorf("expected auto, 0, or a positive integer, got %q", spec)
+		}
+		return n, false, nil
+	}
+}
+
+// parseDSVDelimiter unescapes common C/shell escape sequences (\t, \xNN, \r,
+// \n, \\, \0) so users can pass e.g. --delimiter-for-dsv '\x01' or '|'.
+func parseDSVDelimiter(raw string) (string, error) {
+	if raw == "" {
+		return "", fmt.Errorf("delimiter for DSV must not be empty")
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' || i+1 >= len(raw) {
+			b.WriteByte(raw[i])
+			continue
+		}
+		i++
+		switch raw[i] {
+		case '\\':
+			b.WriteByte('\\')
+		case 't':
+			b.WriteByte('\t')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case '0':
+			// Support \0 and octal \001..\377 up to 3 octal digits.
+			end := i + 1
+			for end < len(raw) && end < i+3 && raw[end] >= '0' && raw[end] <= '7' {
+				end++
+			}
+			val, err := strconv.ParseUint(raw[i:end], 8, 8)
+			if err != nil {
+				return "", fmt.Errorf("invalid octal escape \\%s in DSV delimiter", raw[i:end])
+			}
+			b.WriteByte(byte(val))
+			i = end - 1
+		case 'x', 'X':
+			if i+2 >= len(raw) {
+				return "", fmt.Errorf("invalid hex escape in DSV delimiter %q", raw)
+			}
+			val, err := strconv.ParseUint(raw[i+1:i+3], 16, 8)
+			if err != nil {
+				return "", fmt.Errorf("invalid hex escape \\x%s in DSV delimiter", raw[i+1:i+3])
+			}
+			b.WriteByte(byte(val))
+			i += 2
+		default:
+			b.WriteByte('\\')
+			b.WriteByte(raw[i])
+		}
+	}
+	if b.Len() == 0 {
+		return "", fmt.Errorf("delimiter for DSV must not be empty")
+	}
+	return b.String(), nil
+}
+
+func lookupCaseInsensitive(m map[string]string, target string) (string, bool) {
+	if v, ok := m[target]; ok {
+		return v, true
+	}
+	for k, v := range m {
+		if strings.EqualFold(k, target) {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 func validateDelimiter(delimiter string) error {

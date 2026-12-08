@@ -20,48 +20,62 @@ type replState struct {
 	opts      *resolvedOptions
 	currentDB string
 
-	format       string
-	nullString   string
-	noHeader     bool
-	verbose      bool
-	timing       bool
-	silent       bool
-	showLogs     bool
-	showProgress bool
-	fetchSize    int
+	format          string
+	delimiterForDSV string
+	nullString      string
+	noHeader        bool
+	maxWidth        int
+	autoWidth       bool
+	verbose         bool
+	timing          bool
+	silent          bool
+	showLogs        bool
+	showProgress    bool
+	fetchSize       int
 
 	delimiter   string
 	vars        *variables
+	baseOut     io.Writer
 	out         io.Writer
 	record      *os.File
+	scriptFile  *os.File
 	runDepth    int
 	scriptForce bool
 	highlight   bool
 	sigCh       <-chan os.Signal
+	completer   *sqlCompleter
 }
 
-func newReplState(client *hive.Client, opts *resolvedOptions) *replState {
+func newReplState(client *hive.Client, opts *resolvedOptions, baseOut io.Writer) *replState {
+	if baseOut == nil {
+		baseOut = os.Stdout
+	}
 	state := &replState{
-		client:       client,
-		opts:         opts,
-		currentDB:    opts.cfg.Database,
-		format:       opts.format,
-		nullString:   opts.nullString,
-		noHeader:     opts.noHeader,
-		verbose:      opts.verbose,
-		timing:       opts.timing,
-		silent:       opts.silent,
-		showLogs:     opts.showLogs,
-		showProgress: opts.showProgress,
-		fetchSize:    opts.cfg.FetchSize,
-		delimiter:    opts.delimiter,
-		vars:         opts.vars,
-		highlight:    opts.highlight,
-		out:          os.Stdout,
+		client:          client,
+		opts:            opts,
+		currentDB:       opts.cfg.Database,
+		format:          opts.format,
+		delimiterForDSV: opts.delimiterForDSV,
+		nullString:      opts.nullString,
+		noHeader:        opts.noHeader,
+		maxWidth:        opts.maxWidth,
+		autoWidth:       opts.autoWidth,
+		verbose:         opts.verbose,
+		timing:          opts.timing,
+		silent:          opts.silent,
+		showLogs:        opts.showLogs,
+		showProgress:    opts.showProgress,
+		fetchSize:       opts.cfg.FetchSize,
+		delimiter:       opts.delimiter,
+		vars:            opts.vars,
+		highlight:       opts.highlight,
+		baseOut:         baseOut,
+		out:             baseOut,
 	}
 	if state.currentDB == "" {
 		state.currentDB = "default"
 	}
+	state.completer = newSQLCompleter(state)
 	state.applyVerbose()
 	return state
 }
@@ -76,10 +90,12 @@ func runREPL(ctx context.Context, state *replState) int {
 	}
 	var pending strings.Builder
 
+	state.completer.pending = func() string { return pending.String() }
 	rlConfig := &readline.Config{
 		Prompt:            state.prompt(),
 		HistoryFile:       opts.historyFile,
 		HistorySearchFold: true,
+		AutoComplete:      state.completer,
 		InterruptPrompt:   "^C",
 		EOFPrompt:         "exit",
 	}
@@ -93,6 +109,7 @@ func runREPL(ctx context.Context, state *replState) int {
 	}
 	defer rl.Close()
 	defer state.stopRecording()
+	defer state.stopScript()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt)
@@ -124,6 +141,10 @@ func runREPL(ctx context.Context, state *replState) int {
 		}
 
 		trimmed := strings.TrimSpace(line)
+		if pending.Len() > 0 && strings.EqualFold(trimmed, "!reset") {
+			pending.Reset()
+			continue
+		}
 		if pending.Len() == 0 && trimmed == "" {
 			continue
 		}
@@ -170,8 +191,11 @@ func (s *replState) prompt() string {
 func (s *replState) snapshot() *resolvedOptions {
 	opts := *s.opts
 	opts.format = s.format
+	opts.delimiterForDSV = s.delimiterForDSV
 	opts.nullString = s.nullString
 	opts.noHeader = s.noHeader
+	opts.maxWidth = s.maxWidth
+	opts.autoWidth = s.autoWidth
 	opts.verbose = s.verbose
 	opts.timing = s.timing
 	opts.silent = s.silent
@@ -233,10 +257,18 @@ func (s *replState) executeOne(ctx context.Context, statement string) error {
 	if err := s.runQuery(ctx, expanded); err != nil {
 		return err
 	}
+	s.writeScriptStatement(expanded)
 	if database, ok := parseUse(expanded); ok {
 		s.currentDB = database
+		s.completer.onUseDB(database)
 	}
-	s.vars.applySetStatement(expanded)
+	if prefix, name, rhs, ok := s.vars.applySetStatement(expanded); ok {
+		if (prefix == "" || prefix == "hiveconf") && strings.EqualFold(name, "hive.cli.print.header") {
+			if b, err := parseBoolSetting(rhs); err == nil {
+				s.noHeader = !b
+			}
+		}
+	}
 	return nil
 }
 
@@ -301,5 +333,35 @@ func (s *replState) stopRecording() {
 	}
 	_ = s.record.Close()
 	s.record = nil
-	s.out = os.Stdout
+	s.out = s.baseOut
+}
+
+func (s *replState) stopScript() {
+	if s.scriptFile == nil {
+		return
+	}
+	_ = s.scriptFile.Close()
+	s.scriptFile = nil
+}
+
+func (s *replState) writeScriptStatement(statement string) {
+	if s.scriptFile == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(statement)
+	if trimmed == "" {
+		return
+	}
+	if _, err := fmt.Fprintf(s.scriptFile, "%s%s\n", trimmed, s.delimiter); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: write script file: %v\n", err)
+	}
+}
+
+func (s *replState) close() {
+	s.stopRecording()
+	s.stopScript()
+	if s.client != nil {
+		_ = s.client.Close()
+		s.client = nil
+	}
 }

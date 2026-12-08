@@ -73,6 +73,11 @@ func (s *replState) runScriptWithOpts(ctx context.Context, script string, force,
 	for scanner.Scan() {
 		line := scanner.Text()
 		trimmed := strings.TrimSpace(line)
+		if pending.Len() > 0 && strings.EqualFold(trimmed, "!reset") {
+			pending.Reset()
+			executed = true
+			continue
+		}
 		if pending.Len() == 0 && trimmed == "" {
 			continue
 		}

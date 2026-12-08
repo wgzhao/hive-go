@@ -10,11 +10,13 @@ const usageText = `Usage: hive [OPTIONS] [SQL]
 A pure-Go HiveServer2 command-line client and replacement for the Java Hive CLI.
 
 Connection options:
-  -u, --url URL             hive2://[user[:pass]@]host[:port][/db]
+  -u, --url URL             hive2://[user[:pass]@]host1[:port][,host2[:port]][/db]
                             (hive:// and jdbc:hive2:// prefixes are accepted)
+  -c, --connection NAME     connect using a named alias from beeline-site.xml
   -n, --username NAME       username (default: current OS user)
   -p, --password PASS       password (prefer HIVE_PASSWORD or the prompt)
   -w, --password-file FILE  read the password from FILE
+      --proxy-user NAME     HiveServer2 proxy user (hive.server2.proxy.user)
       --auth MODE           none, nosasl or ldap (default: none)
       --transport MODE      binary or http (default: binary)
       --http-path PATH      HTTP endpoint path (default: cliservice)
@@ -49,12 +51,17 @@ Execution options:
                             (default: auto)
 
 Output options:
-      --output-format FMT   table, vertical, csv, tsv, json or jsonl
+      --output-format FMT   table, vertical, csv, tsv, dsv, json or jsonl
                             (default: table)
+      --delimiter-for-dsv S field delimiter for dsv format (default: |; supports
+                            escapes such as \t and \x01)
+  -o, --output-file FILE    write query results to FILE instead of stdout
       --null-string STR     text used for NULL (default: NULL)
       --null-empty          render NULL as an empty string
       --no-header           omit the header row for tabular output
       --max-column-width N  truncate table/vertical cells to N display cells
+      --max-width SPEC      cap total table width to terminal width (auto) or N
+                            display cells (0 disables; default: 0)
       --stream              stream table rows instead of buffering the result
       --binary-format FMT   text, base64 or hex (default: base64)
 
@@ -69,10 +76,12 @@ Other:
   -v, --version             print the version and exit
 
 Environment:
-  HIVE_SERVER2_URL, HIVE_HOST, HIVE_PORT, HIVE_DATABASE, HIVE_USER,
-  HIVE_PASSWORD, HIVE_AUTH, HIVE_TRANSPORT, HIVE_HTTP_PATH, HIVE_SSL,
-  HIVE_SSL_CA, HIVE_SSL_INSECURE, HIVE_PROTOCOL, HIVE_FETCH_SIZE,
-  HIVE_SHOW_LOGS, HIVE_PROGRESS, HIVE_CONF_DIR, HIVE_HOME, NO_COLOR
+  HIVE_SERVER2_URL, HIVE_CONNECTION, HIVE_HOST, HIVE_PORT, HIVE_DATABASE,
+  HIVE_USER, HIVE_PASSWORD, HIVE_PROXY_USER, HIVE_AUTH, HIVE_TRANSPORT,
+  HIVE_HTTP_PATH, HIVE_SSL, HIVE_SSL_CA, HIVE_SSL_INSECURE, HIVE_PROTOCOL,
+  HIVE_FETCH_SIZE, HIVE_OUTPUT_FORMAT, HIVE_DELIMITER_FOR_DSV,
+  HIVE_SHOW_LOGS, HIVE_PROGRESS, HIVE_CONF_DIR, HIVE_HOME, BEELINE_CONF_DIR,
+  NO_COLOR
 
 Exit codes:
   0 success, 1 SQL/connection error, 2 usage error, 130 interrupted

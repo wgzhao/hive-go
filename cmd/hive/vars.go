@@ -63,34 +63,35 @@ func (v *variables) updateSubstitute(value string) {
 }
 
 // applySetStatement updates client-side variable maps when a Hive SET
-// assignment succeeds on the server.
-func (v *variables) applySetStatement(statement string) {
+// assignment succeeds on the server. It returns the normalized namespace
+// prefix ("", "hivevar", "hiveconf", "system"), key name, value, and whether
+// the statement was a SET assignment.
+func (v *variables) applySetStatement(statement string) (prefix, name, rhs string, ok bool) {
 	s := stripLeadingComments(statement)
 	if len(s) < 4 {
-		return
+		return "", "", "", false
 	}
 	if !strings.EqualFold(s[:3], "set") || !isWhitespace(s[3]) {
-		return
+		return "", "", "", false
 	}
 	rest := strings.TrimSpace(s[3:])
-	lhs, rhs, ok := strings.Cut(rest, "=")
-	if !ok {
-		return
+	lhs, rhs, hasEq := strings.Cut(rest, "=")
+	if !hasEq {
+		return "", "", "", false
 	}
 	lhs = strings.TrimSpace(lhs)
 	rhs = strings.TrimSpace(rhs)
 	if lhs == "" {
-		return
+		return "", "", "", false
 	}
 
-	prefix := ""
-	name := lhs
+	name = lhs
 	if idx := strings.IndexByte(lhs, ':'); idx >= 0 {
 		prefix = strings.ToLower(strings.TrimSpace(lhs[:idx]))
 		name = strings.TrimSpace(lhs[idx+1:])
 	}
 	if name == "" {
-		return
+		return "", "", "", false
 	}
 
 	switch prefix {
@@ -104,6 +105,7 @@ func (v *variables) applySetStatement(statement string) {
 	case "system":
 		v.system[name] = rhs
 	}
+	return prefix, name, rhs, true
 }
 
 // variableError marks a substitution failure as a usage/configuration error.
