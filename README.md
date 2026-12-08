@@ -120,7 +120,11 @@ hive://[user[:password]@]host[:port][/database]
 jdbc:hive2://host:10000/default;auth=NONE
 ```
 
-`;auth=...` and `?auth=...` are recognized; other JDBC properties are ignored.
+`;auth=...`, `;transportMode=...`, `;httpPath=...`, `;ssl=...`, and
+`;hiveconf:...`/`;hivevar:...` parameters are recognized in `;` or `?` form.
+Unknown properties are ignored; known unsupported ones (for example
+`principal`, `serviceDiscoveryMode`, and `zookeeperNamespace`) fail with an
+explicit error.
 
 ## Why another client?
 
@@ -137,16 +141,19 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 
 ## Status
 
-**v0.2.0 is the current release.** It adds script variables and session
-properties, init/force/delimiter scripting, streaming and JSONL output, and the
-most-used REPL commands. The client is functional and verified, but the project
-is pre-1.0: CLI flags and the Go API may change, and it has not been hardened
-for every production environment. See the [changelog](CHANGELOG.md) for release
+**v0.3.0 is the current release.** It adds TLS and HTTP/HTTPS transport, live
+operation log streaming and progress reporting, dynamic `SET` variable
+synchronization, classic Hive 3.x CLI compatibility, and REPL syntax
+highlighting. The client is functional and verified, but the project is
+pre-1.0: CLI flags and the Go API may change, and it has not been hardened for
+every production environment. See the [changelog](CHANGELOG.md) for release
 contents.
 
 Verified end-to-end against a real HiveServer2:
 
 - Hive `3.1.0.3.1.4.0-315`, protocol V10, auth `NONE`
+- TLS (binary transport, with and without CA verification), HTTP, and HTTPS
+  transport against Hive `4.0.1` over the same query path
 - `NONE`, `NOSASL`, and `LDAP` code paths (the E2E suite in this repository was
   run with `NONE`; the other two need a matching endpoint to be exercised)
 - columnar results, row-based results, and Hive's blob rowset
