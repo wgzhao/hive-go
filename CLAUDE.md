@@ -6,41 +6,54 @@ command is `hive`.
 
 ## Layout
 
-- `hive.go` — public types: `Config`, `AuthMode`, `Column`, `Value`, `Row`.
+- `hive.go` — public types: `Config`, `AuthMode`, `TransportMode`,
+  `ProgressUpdate`, `Column`, `Value`, `Row`.
 - `client.go` — `Connect`, session lifecycle, protocol selection, status/error
   conversion.
-- `execute.go` — `Execute`, operation polling, metadata loading, cancellation.
+- `execute.go` — `Execute`, operation polling, operation log draining
+  (`FetchResults(fetchType=1)`), progress updates, metadata loading,
+  cancellation.
 - `result.go` — `Result`, lazy `FetchResults` paging, `Close`.
 - `decode.go` — columnar, row-based, and blob rowset decoding; type metadata.
 - `errors.go` — `ServerError`, `ErrCanceled`, `ErrClosed`.
-- `internal/transport/` — TCP dial, SASL PLAIN handshake, framed/buffered
-  Thrift transports.
+- `internal/transport/` — TCP/TLS dial (`transport.go`), SASL PLAIN handshake
+  (`sasl.go`), framed/buffered Thrift transports, and HTTP/HTTPS Thrift
+  transport (`http.go`).
 - `internal/tcliservice/` — Hive 4.0.0 `TCLIService.thrift` and generated Go
   code (committed; do not edit by hand).
 - `internal/sqlsplit/` — quote/comment-aware SQL statement splitter and
   completeness check.
 - `internal/hiveconf/` — `hive-site.xml` reader.
-- `cmd/hive/` — CLI: flags/config, batch stream, REPL, meta commands, output
-  formats.
+- `cmd/hive/` — CLI: flags/config, batch stream, REPL, meta commands, live
+  operation log / progress rendering (`progress.go`), syntax highlighting
+  (`highlight.go`), output formats.
 - `cmd/hive/e2e/` — real-server E2E suite, goldens, artifacts.
 
 ## Protocol contract
 
-HiveServer2 uses Thrift `TCLIService` over a binary protocol.
+HiveServer2 uses Thrift `TCLIService` over binary TCP (optionally wrapped in
+TLS 1.2+) or HTTP/HTTPS (`--transport http`).
 
-1. TCP connect.
-2. `NONE`/`LDAP`: SASL PLAIN handshake. Thrift SASL messages are one status
-   byte plus a 4-byte big-endian length and payload. The Java server reads
-   `START`, creates the SASL server, and immediately waits for the client's
-   initial response; send `START "PLAIN"` and `OK "\x00user\x00password"`
-   back-to-back. After `COMPLETE`, wrap the raw connection in
-   `thrift.TFramedTransport`.
-3. `NOSASL`: `thrift.TBufferedTransport`, no SASL.
-4. `OpenSession` with protocol V10 (V6 via `--protocol v6`).
-5. `ExecuteStatement(runAsync=true)`, poll `GetOperationStatus` with backoff.
-6. If `hasResultSet`, `GetResultSetMetadata`, then `FetchResults(FETCH_NEXT)`
+1. Binary mode: TCP (or TLS via `crypto/tls`) connect.
+   - `NONE`/`LDAP`: SASL PLAIN handshake. Thrift SASL messages are one status
+     byte plus a 4-byte big-endian length and payload. The Java server reads
+     `START`, creates the SASL server, and immediately waits for the client's
+     initial response; send `START "PLAIN"` and `OK "\x00user\x00password"`
+     back-to-back. After `COMPLETE`, wrap the connection in
+     `thrift.TFramedTransport`.
+   - `NOSASL`: `thrift.TBufferedTransport`, no SASL.
+2. HTTP mode (`--transport http`, default port `10001`, default path
+   `cliservice`): Thrift messages are sent as HTTP/HTTPS `POST` requests with
+   `Content-Type: application/x-thrift`, HTTP Basic auth (when not `NOSASL`),
+   a `net/http/cookiejar` for HS2 session cookies, and environment proxy
+   support (`HTTP_PROXY`/`HTTPS_PROXY`).
+3. `OpenSession` with protocol V10 (V6 via `--protocol v6`).
+4. `ExecuteStatement(runAsync=true)`, poll `GetOperationStatus` with backoff
+   (optionally requesting `TProgressUpdateResp` and draining server operation
+   logs via `FetchResults(fetchType=1)` on the same goroutine).
+5. If `hasResultSet`, `GetResultSetMetadata`, then `FetchResults(FETCH_NEXT)`
    until an empty batch.
-7. Always `CloseOperation`, `CloseSession`, and close the transport.
+6. Always `CloseOperation`, `CloseSession`, and close the transport.
 
 Important server quirks:
 

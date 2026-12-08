@@ -16,26 +16,37 @@ Connection options:
   -p, --password PASS       password (prefer HIVE_PASSWORD or the prompt)
   -w, --password-file FILE  read the password from FILE
       --auth MODE           none, nosasl or ldap (default: none)
+      --transport MODE      binary or http (default: binary)
+      --http-path PATH      HTTP endpoint path (default: cliservice)
+      --ssl                 enable TLS/SSL
+      --ssl-ca FILE         PEM CA certificate bundle (implies --ssl)
+      --ssl-insecure        skip TLS certificate verification (implies --ssl)
       --protocol VERSION    auto, v10 or v6 (default: auto)
       --host HOST           server host (default: localhost)
-      --port PORT           server port (default: 10000)
+      --port PORT           server port (default: 10000; 10001 for http)
   -d, --database DB         database to USE after connecting
       --connect-timeout D   connection timeout (default: 10s)
       --socket-timeout D    per-RPC socket timeout (default: none)
       --query-timeout N     server query timeout in seconds (default: 0)
 
 Execution options:
-  -e, --execute SQL         execute SQL and exit
+  -e, --execute SQL         execute SQL and exit (may be repeated)
   -f, --file FILE           execute statements from FILE ('-' for stdin)
-  -i, --init-file FILE      run FILE before the main script or REPL
+  -i, --init-file FILE      run FILE before the main script or REPL (repeatable;
+                            disables automatic .hiverc loading)
+      --no-hiverc           skip loading $HIVE_CONF_DIR/.hiverc and ~/.hiverc
       --hiveconf K=V        set a session Hive configuration property
       --hivevar K=V         define a client variable for ${hivevar:K}
+      --define K=V          alias for --hivevar K=V
       --fetch-size N        rows per FetchResults call (default: 1000)
       --delimiter STR       statement delimiter (default: ;)
       --force               continue after statement errors; exit 1 at the end
       --verbose             print connection and statement details
       --timing              print per-statement timing
-      --silent              suppress non-result status messages
+  -S, --silent              suppress non-result status, logs and progress
+      --show-logs           stream server operation logs to stderr
+      --progress MODE       query progress display: auto, always or never
+                            (default: auto)
 
 Output options:
       --output-format FMT   table, vertical, csv, tsv, json or jsonl
@@ -59,8 +70,9 @@ Other:
 
 Environment:
   HIVE_SERVER2_URL, HIVE_HOST, HIVE_PORT, HIVE_DATABASE, HIVE_USER,
-  HIVE_PASSWORD, HIVE_AUTH, HIVE_PROTOCOL, HIVE_FETCH_SIZE,
-  HIVE_CONF_DIR, HIVE_HOME, NO_COLOR
+  HIVE_PASSWORD, HIVE_AUTH, HIVE_TRANSPORT, HIVE_HTTP_PATH, HIVE_SSL,
+  HIVE_SSL_CA, HIVE_SSL_INSECURE, HIVE_PROTOCOL, HIVE_FETCH_SIZE,
+  HIVE_SHOW_LOGS, HIVE_PROGRESS, HIVE_CONF_DIR, HIVE_HOME, NO_COLOR
 
 Exit codes:
   0 success, 1 SQL/connection error, 2 usage error, 130 interrupted

@@ -34,19 +34,26 @@ func versionString() string {
 }
 
 type cliOptions struct {
-	url      string
-	username string
-	password string
-	auth     string
-	protocol string
+	url         string
+	username    string
+	password    string
+	auth        string
+	transport   string
+	httpPath    string
+	ssl         bool
+	sslSet      bool
+	sslCAFile   string
+	sslInsecure bool
+	protocol    string
 
 	host     string
 	port     int
 	database string
 
-	execute  string
-	file     string
-	initFile string
+	execute   []string
+	file      string
+	initFiles []string
+	noHiveRC  bool
 
 	hiveconf []string
 	hivevar  []string
@@ -62,6 +69,9 @@ type cliOptions struct {
 	verbose        bool
 	timing         bool
 	silent         bool
+	showLogs       bool
+	showLogsSet    bool
+	progress       string
 	force          bool
 	delimiter      string
 	stream         bool
@@ -104,7 +114,7 @@ func runCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "hive: %v\n", err)
 		return 2
 	}
-	if resolved.execute != "" && resolved.file != "" {
+	if len(resolved.execute) > 0 && resolved.file != "" {
 		fmt.Fprintln(os.Stderr, "hive: --execute and --file are mutually exclusive")
 		return 2
 	}
@@ -117,30 +127,69 @@ func runCLI(args []string) int {
 	defer client.Close()
 
 	if resolved.verbose {
-		fmt.Fprintf(os.Stderr, "Connected to %s:%d, database %s, protocol %s\n",
-			resolved.cfg.Host, resolved.cfg.Port, displayDatabase(resolved.cfg.Database), client.Protocol())
+		fmt.Fprintf(os.Stderr, "Connected to %s:%d, database %s, transport %s, ssl %v, protocol %s\n",
+			resolved.cfg.Host, resolved.cfg.Port, displayDatabase(resolved.cfg.Database),
+			resolved.cfg.Transport, resolved.cfg.SSL, client.Protocol())
 	}
 
 	state := newReplState(client, resolved)
 
-	if resolved.initFile != "" {
-		data, err := readScript(resolved.initFile)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+	initFiles := resolved.initFiles
+	if len(initFiles) == 0 && !resolved.noHiveRC {
+		initFiles = defaultInitFiles(resolved.hiveConfDir)
+	}
+	if len(initFiles) > 0 {
+		// Run init files silently (matching Hive 3.x CliDriver.processInitFiles)
+		// so SET statements in .hiverc/-i do not emit status noise to stderr.
+		prevSilent := state.silent
+		state.silent = true
+		for _, initPath := range initFiles {
+			data, err := readScript(initPath)
+			if err != nil {
+				state.silent = prevSilent
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return 1
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			quit, err := state.runScriptWithOpts(ctx, data, false, true)
+			stop()
+			if err != nil {
+				state.silent = prevSilent
+				return reportRunError(err)
+			}
+			if quit {
+				state.silent = prevSilent
+				return 0
+			}
+		}
+		state.silent = prevSilent
+	}
+
+	if len(resolved.execute) > 0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		anyFailed := false
+		for _, snippet := range resolved.execute {
+			quit, err := state.runScriptWithOpts(ctx, snippet, resolved.force, false)
+			if err != nil {
+				if errors.Is(err, errScriptFailed) && resolved.force {
+					anyFailed = true
+				} else {
+					return reportRunError(err)
+				}
+			}
+			if quit {
+				break
+			}
+		}
+		if anyFailed {
 			return 1
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		err = state.runScript(ctx, data, false)
-		stop()
-		if err != nil {
-			return reportRunError(err)
-		}
+		return 0
 	}
 
 	var script string
 	switch {
-	case resolved.execute != "":
-		script = resolved.execute
 	case resolved.file != "":
 		data, err := readScript(resolved.file)
 		if err != nil {
@@ -199,17 +248,26 @@ func parseArgs(args []string) (*cliOptions, error) {
 	password := set.StringLong("password", 'p', "", "password")
 	passwordFile := set.StringLong("password-file", 'w', "", "password file")
 	auth := set.StringLong("auth", 0, "", "auth mode")
+	transportMode := set.StringLong("transport", 0, "", "transport mode: binary or http")
+	httpPath := set.StringLong("http-path", 0, "", "HTTP endpoint path (default: cliservice)")
+	ssl := set.BoolLong("ssl", 0, "enable TLS/SSL")
+	sslCA := set.StringLong("ssl-ca", 0, "", "PEM CA certificate file")
+	sslInsecure := set.BoolLong("ssl-insecure", 0, "skip TLS certificate verification")
 	protocol := set.StringLong("protocol", 0, "", "protocol version")
 	host := set.StringLong("host", 0, "", "server host")
 	port := set.IntLong("port", 0, 0, "server port")
 	database := set.StringLong("database", 'd', "", "database")
-	execute := set.StringLong("execute", 'e', "", "SQL to execute")
+	var execute stringList
+	set.VarLong(&execute, "execute", 'e', "SQL to execute")
 	file := set.StringLong("file", 'f', "", "SQL file")
-	initFile := set.StringLong("init-file", 'i', "", "init script")
+	var initFiles stringList
+	set.VarLong(&initFiles, "init-file", 'i', "init script")
+	noHiveRC := set.BoolLong("no-hiverc", 0, "skip loading ~/.hiverc and $HIVE_CONF_DIR/.hiverc")
 	var hiveconf stringList
 	var hivevar stringList
 	set.VarLong(&hiveconf, "hiveconf", 0, "property=value")
 	set.VarLong(&hivevar, "hivevar", 0, "name=value")
+	set.VarLong(&hivevar, "define", 0, "alias for --hivevar")
 	fetchSize := set.IntLong("fetch-size", 0, 0, "fetch size")
 	format := set.StringLong("output-format", 0, "table", "output format")
 	nullString := set.StringLong("null-string", 0, "NULL", "NULL text")
@@ -217,7 +275,9 @@ func parseArgs(args []string) (*cliOptions, error) {
 	noHeader := set.BoolLong("no-header", 0, "omit header")
 	verbose := set.BoolLong("verbose", 0, "verbose output")
 	timing := set.BoolLong("timing", 0, "print timing")
-	silent := set.BoolLong("silent", 0, "suppress status")
+	silent := set.BoolLong("silent", 'S', "suppress status")
+	showLogs := set.BoolLong("show-logs", 0, "stream server operation logs to stderr")
+	progress := set.StringLong("progress", 0, "", "query progress display: auto, always or never")
 	force := set.BoolLong("force", 0, "continue after statement errors")
 	delimiter := set.StringLong("delimiter", 0, ";", "statement delimiter")
 	stream := set.BoolLong("stream", 0, "stream table output")
@@ -244,13 +304,20 @@ func parseArgs(args []string) (*cliOptions, error) {
 	o.password = *password
 	o.passwordFile = *passwordFile
 	o.auth = *auth
+	o.transport = *transportMode
+	o.httpPath = *httpPath
+	o.ssl = *ssl
+	o.sslSet = set.IsSet("ssl")
+	o.sslCAFile = *sslCA
+	o.sslInsecure = *sslInsecure
 	o.protocol = *protocol
 	o.host = *host
 	o.port = *port
 	o.database = *database
-	o.execute = *execute
+	o.execute = []string(execute)
 	o.file = *file
-	o.initFile = *initFile
+	o.initFiles = []string(initFiles)
+	o.noHiveRC = *noHiveRC
 	o.hiveconf = []string(hiveconf)
 	o.hivevar = []string(hivevar)
 	o.fetchSize = *fetchSize
@@ -262,6 +329,9 @@ func parseArgs(args []string) (*cliOptions, error) {
 	o.verbose = *verbose
 	o.timing = *timing
 	o.silent = *silent
+	o.showLogs = *showLogs
+	o.showLogsSet = set.IsSet("show-logs")
+	o.progress = *progress
 	o.force = *force
 	o.delimiter = *delimiter
 	o.stream = *stream

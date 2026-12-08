@@ -59,7 +59,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		if path == "" {
 			return false, fmt.Errorf("usage: %s <file>", command)
 		}
-		return false, s.runFile(ctx, path)
+		return s.runFile(ctx, path)
 	case "!history":
 		s.printHistory()
 		return false, nil
@@ -105,6 +105,28 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		s.timing = value
 		return false, nil
+	case "!logs":
+		if len(args) == 0 {
+			fmt.Fprintf(os.Stderr, "logs = %v\n", s.showLogs)
+			return false, nil
+		}
+		value, err := parseOnOff(args[0])
+		if err != nil {
+			return false, err
+		}
+		s.showLogs = value
+		return false, nil
+	case "!progress":
+		if len(args) == 0 {
+			fmt.Fprintf(os.Stderr, "progress = %v\n", s.showProgress)
+			return false, nil
+		}
+		value, err := parseOnOff(args[0])
+		if err != nil {
+			return false, err
+		}
+		s.showProgress = value
+		return false, nil
 	default:
 		return false, fmt.Errorf("unknown command %q (try !help)", fields[0])
 	}
@@ -114,17 +136,17 @@ func (s *replState) executeMetaSQL(ctx context.Context, sql string) error {
 	return s.runQuery(ctx, sql)
 }
 
-func (s *replState) runFile(ctx context.Context, path string) error {
+func (s *replState) runFile(ctx context.Context, path string) (bool, error) {
 	if s.runDepth >= 10 {
-		return fmt.Errorf("!run nesting is too deep (max 10)")
+		return false, fmt.Errorf("!run nesting is too deep (max 10)")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	s.runDepth++
 	defer func() { s.runDepth-- }()
-	return s.runScript(ctx, string(data), s.scriptForce)
+	return s.runScriptWithOpts(ctx, string(data), s.scriptForce, false)
 }
 
 func (s *replState) printHistory() {
@@ -186,6 +208,11 @@ func (s *replState) printDBInfo(ctx context.Context) error {
 	fmt.Fprintf(os.Stderr, "server = %s\n", name)
 	fmt.Fprintf(os.Stderr, "version = %s\n", version)
 	fmt.Fprintf(os.Stderr, "protocol = %s\n", s.client.Protocol())
+	fmt.Fprintf(os.Stderr, "transport = %s\n", cfg.Transport)
+	if cfg.Transport == "http" {
+		fmt.Fprintf(os.Stderr, "http_path = %s\n", cfg.HTTPPath)
+	}
+	fmt.Fprintf(os.Stderr, "ssl = %v\n", cfg.SSL)
 	fmt.Fprintf(os.Stderr, "auth = %s\n", cfg.Auth)
 	fmt.Fprintf(os.Stderr, "host = %s:%d\n", cfg.Host, cfg.Port)
 	fmt.Fprintf(os.Stderr, "database = %s\n", displayDatabase(s.currentDB))
@@ -247,6 +274,20 @@ func (s *replState) handleSet(args []string) error {
 		}
 		s.timing = value
 		return nil
+	case "logs":
+		value, err := parseOnOff(value)
+		if err != nil {
+			return err
+		}
+		s.showLogs = value
+		return nil
+	case "progress":
+		value, err := parseOnOff(value)
+		if err != nil {
+			return err
+		}
+		s.showProgress = value
+		return nil
 	case "header":
 		value, err := parseOnOff(value)
 		if err != nil {
@@ -288,6 +329,8 @@ func printSettings(s *replState) {
 	fmt.Fprintf(os.Stderr, "fetchsize = %d\n", s.fetchSize)
 	fmt.Fprintf(os.Stderr, "verbose = %v\n", s.verbose)
 	fmt.Fprintf(os.Stderr, "timing = %v\n", s.timing)
+	fmt.Fprintf(os.Stderr, "logs = %v\n", s.showLogs)
+	fmt.Fprintf(os.Stderr, "progress = %v\n", s.showProgress)
 	fmt.Fprintf(os.Stderr, "header = %v\n", !s.noHeader)
 	fmt.Fprintf(os.Stderr, "nullstring = %s\n", s.nullString)
 	fmt.Fprintf(os.Stderr, "delimiter = %s\n", s.delimiter)
@@ -318,11 +361,14 @@ func printMetaHelp(w *os.File) {
   !record [file|off]    record result output to a file
   !dbinfo               show server, protocol and authentication details
   !set [key value]      show or change outputformat, fetchsize, verbose,
-                        timing, header, nullstring, delimiter and binaryformat
+                        timing, logs, progress, header, nullstring, delimiter
+                        and binaryformat
   !fetchsize N          rows per fetch
   !verbose on|off
   !timing on|off
+  !logs on|off          toggle server operation logs
+  !progress on|off      toggle query progress display
   !help                 this help
-  !quit                 exit
+  !quit                 exit (quit; and exit; also work)
 `)
 }

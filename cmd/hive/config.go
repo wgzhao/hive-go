@@ -16,9 +16,11 @@ import (
 type resolvedOptions struct {
 	cfg hive.Config
 
-	execute  string
-	file     string
-	initFile string
+	execute     []string
+	file        string
+	initFiles   []string
+	noHiveRC    bool
+	hiveConfDir string
 
 	format         string
 	nullString     string
@@ -26,6 +28,8 @@ type resolvedOptions struct {
 	verbose        bool
 	timing         bool
 	silent         bool
+	showLogs       bool
+	showProgress   bool
 	force          bool
 	delimiter      string
 	stream         bool
@@ -40,14 +44,17 @@ type resolvedOptions struct {
 }
 
 type urlOptions struct {
-	host     string
-	port     int
-	database string
-	username string
-	password string
-	auth     string
-	hiveconf []string
-	hivevar  []string
+	host      string
+	port      int
+	database  string
+	username  string
+	password  string
+	auth      string
+	transport string
+	httpPath  string
+	ssl       *bool
+	hiveconf  []string
+	hivevar   []string
 }
 
 func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
@@ -69,8 +76,10 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		}
 	}
 
-	if o.initFile == "-" {
-		return nil, fmt.Errorf("--init-file cannot read from stdin; pass a file path")
+	for _, initPath := range o.initFiles {
+		if initPath == "-" {
+			return nil, fmt.Errorf("--init-file cannot read from stdin; pass a file path")
+		}
 	}
 
 	delimiter := o.delimiter
@@ -107,16 +116,43 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		return nil, err
 	}
 
+	showLogs := false
+	if v := os.Getenv("HIVE_SHOW_LOGS"); v != "" {
+		b, err := parseBoolSetting(v)
+		if err != nil {
+			return nil, fmt.Errorf("HIVE_SHOW_LOGS: %w", err)
+		}
+		showLogs = b
+	}
+	if o.showLogsSet {
+		showLogs = o.showLogs
+	}
+	if o.silent {
+		showLogs = false
+	}
+
+	progressMode := o.progress
+	if progressMode == "" {
+		progressMode = os.Getenv("HIVE_PROGRESS")
+	}
+	showProgress, err := resolveProgress(progressMode, o.silent)
+	if err != nil {
+		return nil, err
+	}
+
 	res := &resolvedOptions{
 		execute:        o.execute,
 		file:           o.file,
-		initFile:       o.initFile,
+		initFiles:      o.initFiles,
+		noHiveRC:       o.noHiveRC,
 		format:         strings.ToLower(strings.TrimSpace(o.format)),
 		nullString:     nullString,
 		noHeader:       o.noHeader,
 		verbose:        o.verbose,
 		timing:         o.timing,
 		silent:         o.silent,
+		showLogs:       showLogs,
+		showProgress:   showProgress,
 		force:          o.force,
 		delimiter:      delimiter,
 		stream:         o.stream,
@@ -135,8 +171,8 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 
 	cfg := hive.Config{
 		Host:           "localhost",
-		Port:           10000,
 		Auth:           hive.AuthNone,
+		Transport:      hive.TransportBinary,
 		FetchSize:      1000,
 		ConnectTimeout: o.connectTimeout,
 		SocketTimeout:  o.socketTimeout,
@@ -147,24 +183,47 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	// hive-site.xml
 	site := map[string]string{}
 	if dir := hiveconf.DefaultDir(); dir != "" {
+		res.hiveConfDir = dir
 		loaded, err := hiveconf.Load(dir)
 		if err != nil {
 			return nil, err
 		}
 		site = loaded
 	}
-	if v := site["hive.server2.transport.mode"]; strings.EqualFold(v, "http") {
-		return nil, fmt.Errorf("hive-site.xml uses HTTP transport, which this version does not support")
+	res.vars.seedHiveConf(site)
+
+	var siteBinaryPort, siteHTTPPort int
+	if v := site["hive.server2.transport.mode"]; v != "" {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "binary", "all":
+			cfg.Transport = hive.TransportBinary
+		case "http":
+			cfg.Transport = hive.TransportHTTP
+		}
 	}
-	if v := site["hive.server2.use.SSL"]; strings.EqualFold(v, "true") {
-		return nil, fmt.Errorf("hive-site.xml enables SSL, which this version does not support")
+	if v := site["hive.server2.use.SSL"]; v != "" {
+		b, err := parseBoolSetting(v)
+		if err != nil {
+			return nil, fmt.Errorf("hive.server2.use.SSL: %w", err)
+		}
+		cfg.SSL = b
+	}
+	if v := site["hive.server2.thrift.http.path"]; v != "" {
+		cfg.HTTPPath = v
 	}
 	if v := site["hive.server2.thrift.port"]; v != "" {
 		port, err := strconv.Atoi(v)
 		if err != nil {
 			return nil, fmt.Errorf("invalid hive.server2.thrift.port %q: %w", v, err)
 		}
-		cfg.Port = port
+		siteBinaryPort = port
+	}
+	if v := site["hive.server2.thrift.http.port"]; v != "" {
+		port, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("invalid hive.server2.thrift.http.port %q: %w", v, err)
+		}
+		siteHTTPPort = port
 	}
 	if v := site["hive.server2.authentication"]; v != "" {
 		auth, err := normalizeAuth(v)
@@ -201,6 +260,41 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		}
 		cfg.Auth = auth
 	}
+	if v := os.Getenv("HIVE_TRANSPORT"); v != "" {
+		mode, err := normalizeTransport(v)
+		if err != nil {
+			return nil, fmt.Errorf("HIVE_TRANSPORT: %w", err)
+		}
+		cfg.Transport = mode
+	}
+	if v := os.Getenv("HIVE_HTTP_PATH"); v != "" {
+		cfg.HTTPPath = v
+	}
+	envSSLSet := false
+	if v := os.Getenv("HIVE_SSL"); v != "" {
+		b, err := parseBoolSetting(v)
+		if err != nil {
+			return nil, fmt.Errorf("HIVE_SSL: %w", err)
+		}
+		cfg.SSL = b
+		envSSLSet = true
+	}
+	if v := os.Getenv("HIVE_SSL_CA"); v != "" {
+		cfg.SSLCAFile = v
+		if !envSSLSet {
+			cfg.SSL = true
+		}
+	}
+	if v := os.Getenv("HIVE_SSL_INSECURE"); v != "" {
+		b, err := parseBoolSetting(v)
+		if err != nil {
+			return nil, fmt.Errorf("HIVE_SSL_INSECURE: %w", err)
+		}
+		cfg.SSLInsecure = b
+		if b && !envSSLSet {
+			cfg.SSL = true
+		}
+	}
 	if v := os.Getenv("HIVE_PROTOCOL"); v != "" {
 		cfg.Protocol = v
 	}
@@ -211,6 +305,8 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		}
 		cfg.FetchSize = n
 	}
+
+	sessionConf := map[string]string{}
 
 	// URL (from --url or the environment).
 	rawURL := o.url
@@ -247,7 +343,23 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 			}
 			cfg.Auth = auth
 		}
+		if u.transport != "" {
+			mode, err := normalizeTransport(u.transport)
+			if err != nil {
+				return nil, fmt.Errorf("URL transport: %w", err)
+			}
+			cfg.Transport = mode
+		}
+		if u.httpPath != "" {
+			cfg.HTTPPath = u.httpPath
+		}
+		if u.ssl != nil {
+			cfg.SSL = *u.ssl
+		}
 		if err := res.vars.add(u.hiveconf, res.vars.hiveconf); err != nil {
+			return nil, fmt.Errorf("URL hiveconf: %w", err)
+		}
+		if err := res.vars.add(u.hiveconf, sessionConf); err != nil {
 			return nil, fmt.Errorf("URL hiveconf: %w", err)
 		}
 		if err := res.vars.add(u.hivevar, res.vars.hivevar); err != nil {
@@ -278,6 +390,45 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		}
 		cfg.Auth = auth
 	}
+	if o.transport != "" {
+		mode, err := normalizeTransport(o.transport)
+		if err != nil {
+			return nil, err
+		}
+		cfg.Transport = mode
+	}
+	if o.httpPath != "" {
+		cfg.HTTPPath = o.httpPath
+	}
+	if o.sslSet {
+		cfg.SSL = o.ssl
+	}
+	if o.sslCAFile != "" {
+		cfg.SSLCAFile = o.sslCAFile
+		if !o.sslSet {
+			cfg.SSL = true
+		}
+	}
+	if o.sslInsecure {
+		cfg.SSLInsecure = true
+		if !o.sslSet {
+			cfg.SSL = true
+		}
+	}
+	if !cfg.SSL {
+		// Explicit --ssl=false or ;ssl=false disables TLS even if lower-precedence
+		// SSL CA/insecure env vars were set; clear them so hive.Config.normalize
+		// does not re-enable SSL.
+		cfg.SSLCAFile = ""
+		cfg.SSLInsecure = false
+	}
+	if cfg.Port == 0 {
+		if cfg.Transport == hive.TransportHTTP && siteHTTPPort != 0 {
+			cfg.Port = siteHTTPPort
+		} else if cfg.Transport == hive.TransportBinary && siteBinaryPort != 0 {
+			cfg.Port = siteBinaryPort
+		}
+	}
 	if o.protocol != "" {
 		cfg.Protocol = o.protocol
 	}
@@ -287,11 +438,14 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	if err := res.vars.add(o.hiveconf, res.vars.hiveconf); err != nil {
 		return nil, fmt.Errorf("--hiveconf: %w", err)
 	}
+	if err := res.vars.add(o.hiveconf, sessionConf); err != nil {
+		return nil, fmt.Errorf("--hiveconf: %w", err)
+	}
 	if err := res.vars.add(o.hivevar, res.vars.hivevar); err != nil {
 		return nil, fmt.Errorf("--hivevar: %w", err)
 	}
-	if len(res.vars.hiveconf) > 0 {
-		cfg.SessionConfig = res.vars.hiveconf
+	if len(sessionConf) > 0 {
+		cfg.SessionConfig = sessionConf
 	}
 	if o.verbose {
 		cfg.Logf = func(format string, args ...any) {
@@ -330,6 +484,71 @@ func normalizeAuth(s string) (hive.AuthMode, error) {
 	}
 }
 
+func normalizeTransport(s string) (hive.TransportMode, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "binary":
+		return hive.TransportBinary, nil
+	case "http":
+		return hive.TransportHTTP, nil
+	default:
+		return "", fmt.Errorf("unsupported transport mode %q (use binary or http)", s)
+	}
+}
+
+func parseBoolSetting(s string) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "1", "yes", "on":
+		return true, nil
+	case "false", "0", "no", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("expected true or false, got %q", s)
+	}
+}
+
+func resolveProgress(mode string, silent bool) (bool, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "auto":
+		if silent {
+			return false, nil
+		}
+		return isTerminal(os.Stderr), nil
+	case "always", "on", "yes", "true":
+		return !silent, nil
+	case "never", "off", "no", "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("unsupported progress mode %q (use auto, always or never)", mode)
+	}
+}
+
+func defaultInitFiles(confDir string) []string {
+	var paths []string
+	var infos []os.FileInfo
+
+	addIfExists := func(path string) {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			return
+		}
+		for _, seen := range infos {
+			if os.SameFile(seen, info) {
+				return
+			}
+		}
+		infos = append(infos, info)
+		paths = append(paths, path)
+	}
+
+	if confDir != "" {
+		addIfExists(filepath.Join(confDir, ".hiverc"))
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		addIfExists(filepath.Join(home, ".hiverc"))
+	}
+	return paths
+}
+
 func parseURL(raw string) (*urlOptions, error) {
 	raw = strings.TrimSpace(raw)
 	lower := strings.ToLower(raw)
@@ -343,8 +562,6 @@ func parseURL(raw string) (*urlOptions, error) {
 	scheme := strings.ToLower(u.Scheme)
 	switch scheme {
 	case "hive2", "hive":
-	case "http", "https":
-		return nil, fmt.Errorf("HTTP transport is not supported (URL scheme %q)", u.Scheme)
 	default:
 		return nil, fmt.Errorf("unsupported URL scheme %q (use hive2:// or hive://)", u.Scheme)
 	}
@@ -370,6 +587,48 @@ func parseURL(raw string) (*urlOptions, error) {
 		}
 	}
 
+	applyParam := func(key, value string) error {
+		lowerKey := strings.ToLower(key)
+		switch {
+		case lowerKey == "auth":
+			out.auth = value
+		case lowerKey == "user" || lowerKey == "username":
+			out.username = value
+		case lowerKey == "password":
+			out.password = value
+		case lowerKey == "transportmode" || lowerKey == "transport.mode":
+			if value != "" {
+				if _, err := normalizeTransport(value); err != nil {
+					return err
+				}
+				out.transport = value
+			}
+		case lowerKey == "httppath":
+			out.httpPath = value
+		case lowerKey == "ssl":
+			if value != "" {
+				b, err := parseBoolSetting(value)
+				if err != nil {
+					return fmt.Errorf("URL ssl: %w", err)
+				}
+				out.ssl = &b
+			}
+		case lowerKey == "servicediscoverymode":
+			if value != "" && !strings.EqualFold(value, "none") {
+				return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
+			}
+		case lowerKey == "zookeepernamespace":
+			return fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
+		case lowerKey == "principal":
+			return fmt.Errorf("Kerberos authentication is not supported by this version")
+		case strings.HasPrefix(lowerKey, "hiveconf:"):
+			out.hiveconf = append(out.hiveconf, key[len("hiveconf:"):]+"="+value)
+		case strings.HasPrefix(lowerKey, "hivevar:"):
+			out.hivevar = append(out.hivevar, key[len("hivevar:"):]+"="+value)
+		}
+		return nil
+	}
+
 	path := strings.TrimPrefix(u.Path, "/")
 	parts := strings.Split(path, ";")
 	if len(parts) > 0 {
@@ -384,77 +643,19 @@ func parseURL(raw string) (*urlOptions, error) {
 		if !ok {
 			continue
 		}
-		key = strings.TrimSpace(key)
-		value = strings.TrimSpace(value)
-		lowerKey := strings.ToLower(key)
-		switch {
-		case lowerKey == "auth":
-			out.auth = value
-		case lowerKey == "user" || lowerKey == "username":
-			out.username = value
-		case lowerKey == "password":
-			out.password = value
-		case lowerKey == "transportmode" || lowerKey == "transport.mode":
-			if value != "" && !strings.EqualFold(value, "binary") {
-				return nil, fmt.Errorf("transport mode %q is not supported (only binary is implemented)", value)
-			}
-		case lowerKey == "ssl":
-			if strings.EqualFold(value, "true") {
-				return nil, fmt.Errorf("SSL is not supported by this version")
-			}
-		case lowerKey == "servicediscoverymode":
-			if value != "" && !strings.EqualFold(value, "none") {
-				return nil, fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
-			}
-		case lowerKey == "zookeepernamespace":
-			return nil, fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
-		case lowerKey == "principal":
-			return nil, fmt.Errorf("Kerberos authentication is not supported by this version")
-		case lowerKey == "httppath":
-			return nil, fmt.Errorf("HTTP transport is not supported by this version")
-		case strings.HasPrefix(lowerKey, "hiveconf:"):
-			out.hiveconf = append(out.hiveconf, key[len("hiveconf:"):]+"="+value)
-		case strings.HasPrefix(lowerKey, "hivevar:"):
-			out.hivevar = append(out.hivevar, key[len("hivevar:"):]+"="+value)
+		if err := applyParam(strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
+			return nil, err
 		}
 	}
 
 	q := u.Query()
 	for key, values := range q {
-		lowerKey := strings.ToLower(key)
 		value := ""
 		if len(values) > 0 {
 			value = values[len(values)-1]
 		}
-		switch {
-		case lowerKey == "auth":
-			out.auth = value
-		case lowerKey == "user" || lowerKey == "username":
-			out.username = value
-		case lowerKey == "password":
-			out.password = value
-		case lowerKey == "transportmode" || lowerKey == "transport.mode":
-			if value != "" && !strings.EqualFold(value, "binary") {
-				return nil, fmt.Errorf("transport mode %q is not supported (only binary is implemented)", value)
-			}
-		case lowerKey == "ssl":
-			if strings.EqualFold(value, "true") {
-				return nil, fmt.Errorf("SSL is not supported by this version")
-			}
-		case lowerKey == "servicediscoverymode":
-			if value != "" && !strings.EqualFold(value, "none") {
-				return nil, fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
-			}
-		case lowerKey == "zookeepernamespace":
-			return nil, fmt.Errorf("ZooKeeper service discovery is not supported; connect to a single HiveServer2 host")
-		case lowerKey == "principal":
-			return nil, fmt.Errorf("Kerberos authentication is not supported by this version")
-		case lowerKey == "httppath":
-			return nil, fmt.Errorf("HTTP transport is not supported by this version")
-		case strings.HasPrefix(lowerKey, "hiveconf:"):
-			out.hiveconf = append(out.hiveconf, key[len("hiveconf:"):]+"="+value)
-		case strings.HasPrefix(lowerKey, "hivevar:"):
-			out.hivevar = append(out.hivevar, key[len("hivevar:"):]+"="+value)
+		if err := applyParam(strings.TrimSpace(key), strings.TrimSpace(value)); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
