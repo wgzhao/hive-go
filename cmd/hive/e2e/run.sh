@@ -484,8 +484,17 @@ fi
 mkdir -p "$ARTIFACTS/rc-conf" "$ARTIFACTS/rc-home"
 printf 'SET hivevar:gvar=global_rc;\n' > "$ARTIFACTS/rc-conf/.hiverc"
 printf 'SET hivevar:uvar=user_rc;\n' > "$ARTIFACTS/rc-home/.hiverc"
+cat > "$ARTIFACTS/sql/hiverc_auto.sql" <<'SQL'
+SELECT '${hivevar:gvar}', '${hivevar:uvar}';
+SQL
+cat > "$ARTIFACTS/sql/hiverc_disabled.sql" <<'SQL'
+SELECT '${hivevar:uvar}';
+SQL
+cat > "$ARTIFACTS/sql/init_repeatable.sql" <<'SQL'
+SELECT '${hivevar:i1}', '${hivevar:i2}';
+SQL
 if run_case hiverc_auto 0 \
-  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -e \"SELECT '\${hivevar:gvar}', '\${hivevar:uvar}'\""; then
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -f '$ARTIFACTS/sql/hiverc_auto.sql'"; then
   if [ "$(cat "$ARTIFACTS/cases/hiverc_auto/stdout")" = "global_rc,user_rc" ]; then
     record hiverc_auto PASS 0
   else
@@ -493,7 +502,7 @@ if run_case hiverc_auto 0 \
   fi
 fi
 if run_case hiverc_disabled 2 \
-  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -e \"SELECT '\${hivevar:uvar}'\""; then
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -f '$ARTIFACTS/sql/hiverc_disabled.sql'"; then
   if grep -q 'undefined variable' "$ARTIFACTS/cases/hiverc_disabled/stderr"; then
     record hiverc_disabled PASS 2
   else
@@ -503,7 +512,7 @@ fi
 printf 'SET hivevar:i1=first;\n' > "$ARTIFACTS/sql/init1.sql"
 printf 'SET hivevar:i2=second;\n' > "$ARTIFACTS/sql/init2.sql"
 if run_case init_repeatable 0 \
-  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -i '$ARTIFACTS/sql/init1.sql' -i '$ARTIFACTS/sql/init2.sql' -e \"SELECT '\${hivevar:i1}', '\${hivevar:i2}'\""; then
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -i '$ARTIFACTS/sql/init1.sql' -i '$ARTIFACTS/sql/init2.sql' -f '$ARTIFACTS/sql/init_repeatable.sql'"; then
   if [ "$(cat "$ARTIFACTS/cases/init_repeatable/stdout")" = "first,second" ]; then
     record init_repeatable PASS 0
   else
