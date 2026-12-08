@@ -138,21 +138,31 @@ func runCLI(args []string) int {
 	if len(initFiles) == 0 && !resolved.noHiveRC {
 		initFiles = defaultInitFiles(resolved.hiveConfDir)
 	}
-	for _, initPath := range initFiles {
-		data, err := readScript(initPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return 1
+	if len(initFiles) > 0 {
+		// Run init files silently (matching Hive 3.x CliDriver.processInitFiles)
+		// so SET statements in .hiverc/-i do not emit status noise to stderr.
+		prevSilent := state.silent
+		state.silent = true
+		for _, initPath := range initFiles {
+			data, err := readScript(initPath)
+			if err != nil {
+				state.silent = prevSilent
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return 1
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			quit, err := state.runScriptWithOpts(ctx, data, false, true)
+			stop()
+			if err != nil {
+				state.silent = prevSilent
+				return reportRunError(err)
+			}
+			if quit {
+				state.silent = prevSilent
+				return 0
+			}
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		quit, err := state.runScriptWithOpts(ctx, data, false, true)
-		stop()
-		if err != nil {
-			return reportRunError(err)
-		}
-		if quit {
-			return 0
-		}
+		state.silent = prevSilent
 	}
 
 	if len(resolved.execute) > 0 {

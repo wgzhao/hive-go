@@ -59,7 +59,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		if path == "" {
 			return false, fmt.Errorf("usage: %s <file>", command)
 		}
-		return false, s.runFile(ctx, path)
+		return s.runFile(ctx, path)
 	case "!history":
 		s.printHistory()
 		return false, nil
@@ -136,17 +136,17 @@ func (s *replState) executeMetaSQL(ctx context.Context, sql string) error {
 	return s.runQuery(ctx, sql)
 }
 
-func (s *replState) runFile(ctx context.Context, path string) error {
+func (s *replState) runFile(ctx context.Context, path string) (bool, error) {
 	if s.runDepth >= 10 {
-		return fmt.Errorf("!run nesting is too deep (max 10)")
+		return false, fmt.Errorf("!run nesting is too deep (max 10)")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return fmt.Errorf("read %s: %w", path, err)
+		return false, fmt.Errorf("read %s: %w", path, err)
 	}
 	s.runDepth++
 	defer func() { s.runDepth-- }()
-	return s.runScript(ctx, string(data), s.scriptForce)
+	return s.runScriptWithOpts(ctx, string(data), s.scriptForce, false)
 }
 
 func (s *replState) printHistory() {

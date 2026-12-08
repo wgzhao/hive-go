@@ -54,12 +54,16 @@ type ProgressUpdate struct {
 
 // Config describes a HiveServer2 connection and client defaults.
 type Config struct {
-	Host        string
-	Port        int
-	Database    string
-	Auth        AuthMode
-	Transport   TransportMode
-	HTTPPath    string
+	Host     string
+	Port     int
+	Database string
+	Auth     AuthMode
+	// Transport is "binary" (default) or "http".
+	Transport TransportMode
+	// HTTPPath is the HTTP endpoint path (default "cliservice") when Transport
+	// is TransportHTTP.
+	HTTPPath string
+	// SSL enables TLS 1.2+. Setting SSLCAFile or SSLInsecure also enables SSL.
 	SSL         bool
 	SSLCAFile   string
 	SSLInsecure bool
@@ -115,6 +119,10 @@ func (c *Config) normalize() error {
 		}
 	default:
 		return fmt.Errorf("unsupported transport %q (use binary or http)", c.Transport)
+	}
+
+	if c.SSLCAFile != "" || c.SSLInsecure {
+		c.SSL = true
 	}
 
 	if c.Port == 0 {

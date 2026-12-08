@@ -194,11 +194,12 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 
 	var siteBinaryPort, siteHTTPPort int
 	if v := site["hive.server2.transport.mode"]; v != "" {
-		mode, err := normalizeTransport(v)
-		if err != nil {
-			return nil, fmt.Errorf("hive.server2.transport.mode: %w", err)
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "binary", "all":
+			cfg.Transport = hive.TransportBinary
+		case "http":
+			cfg.Transport = hive.TransportHTTP
 		}
-		cfg.Transport = mode
 	}
 	if v := site["hive.server2.use.SSL"]; v != "" {
 		b, err := parseBoolSetting(v)
@@ -413,6 +414,13 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		if !o.sslSet {
 			cfg.SSL = true
 		}
+	}
+	if !cfg.SSL {
+		// Explicit --ssl=false or ;ssl=false disables TLS even if lower-precedence
+		// SSL CA/insecure env vars were set; clear them so hive.Config.normalize
+		// does not re-enable SSL.
+		cfg.SSLCAFile = ""
+		cfg.SSLInsecure = false
 	}
 	if cfg.Port == 0 {
 		if cfg.Transport == hive.TransportHTTP && siteHTTPPort != 0 {

@@ -214,7 +214,17 @@ func (s *replState) executeOne(ctx context.Context, statement string) error {
 		case "quit":
 			return errQuit
 		case "source":
-			return s.runFile(ctx, arg)
+			quit, err := s.runFile(ctx, arg)
+			if err != nil {
+				if quit && errors.Is(err, errScriptFailed) {
+					return quitFailedError{}
+				}
+				return err
+			}
+			if quit {
+				return errQuit
+			}
+			return nil
 		}
 	}
 	if s.verbose {
@@ -239,6 +249,13 @@ func (s *replState) executeScriptStatements(ctx context.Context, script string, 
 		if err == nil {
 			continue
 		}
+		if errors.Is(err, errScriptFailed) {
+			failed = true
+			if errors.Is(err, errQuit) {
+				return failed, errQuit
+			}
+			continue
+		}
 		if errors.Is(err, errQuit) {
 			return failed, errQuit
 		}
@@ -248,10 +265,6 @@ func (s *replState) executeScriptStatements(ctx context.Context, script string, 
 		var ve *variableError
 		if errors.As(err, &ve) {
 			return failed, err
-		}
-		if errors.Is(err, errScriptFailed) {
-			failed = true
-			continue
 		}
 		if !force {
 			return failed, err

@@ -61,7 +61,7 @@ SKIP=0
 : > "$ARTIFACTS/report.tsv"
 
 hive_cmd() {
-  "$BIN" -u "hive2://$HOST:$PORT/default" -n "$USER" --auth "$AUTH" "$@"
+  "$BIN" --no-hiverc -u "hive2://$HOST:$PORT/default" -n "$USER" --auth "$AUTH" "$@"
 }
 
 log_cmd() {
@@ -410,7 +410,7 @@ fi
 
 url_error_case() {
   local name=$1 url=$2 want=$3
-  if run_case "$name" 2 "'$BIN' -u '$url' -n '$USER' --auth '$AUTH' -e 'SELECT 1'"; then
+  if run_case "$name" 2 "'$BIN' --no-hiverc -u '$url' -n '$USER' --auth '$AUTH' -e 'SELECT 1'"; then
     if grep -q "$want" "$ARTIFACTS/cases/$name/stderr"; then
       record "$name" PASS 2
     else
@@ -431,11 +431,11 @@ url_error_case url_multihost "hive2://$HOST,$HOST:$PORT/default" "multiple hosts
 # transport/connection layer (exit 1) against a plain binary server, not as
 # usage errors (exit 2).
 if run_case transport_ssl_connect 1 \
-  "'$BIN' -u 'hive2://$HOST:$PORT/default;ssl=true' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
+  "'$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default;ssl=true' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
   record transport_ssl_connect PASS 1
 fi
 if run_case transport_http_connect 1 \
-  "'$BIN' -u 'hive2://$HOST:$PORT/default;transportMode=http;httpPath=cliservice' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
+  "'$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default;transportMode=http;httpPath=cliservice' -n '$USER' --auth '$AUTH' --connect-timeout 3s --socket-timeout 3s -e 'SELECT 1'"; then
   record transport_http_connect PASS 1
 fi
 
@@ -479,8 +479,37 @@ if run_case classic_compat 0 \
   fi
 fi
 
+# quit/exit inside a sourced file must terminate the outer script too, for both
+# bare `source` and `!source`. Also verifies trailing comments on quit.
+cat > "$ARTIFACTS/sql/src_quit.sql" <<'SQL'
+SELECT 111 AS before_quit;
+quit -- stop outer script too
+;
+SELECT 222 AS after_quit;
+SQL
+if run_case source_quit 0 \
+  "hive_cmd -S --output-format csv --no-header -e 'source $ARTIFACTS/sql/src_quit.sql; SELECT 999 AS outer_should_not_run;'"; then
+  sqdir="$ARTIFACTS/cases/source_quit"
+  if [ "$(cat "$sqdir/stdout")" = "111" ] && [ ! -s "$sqdir/stderr" ]; then
+    record source_quit PASS 0
+  else
+    printf 'unexpected source_quit output\n' >> "$sqdir/failure"
+    record source_quit FAIL 0
+  fi
+fi
+if run_case meta_source_quit 0 \
+  "printf '!source %s\nSELECT 999 AS outer_should_not_run;\n' '$ARTIFACTS/sql/src_quit.sql' | hive_cmd -S --output-format csv --no-header"; then
+  msqdir="$ARTIFACTS/cases/meta_source_quit"
+  if [ "$(cat "$msqdir/stdout")" = "111" ] && [ ! -s "$msqdir/stderr" ]; then
+    record meta_source_quit PASS 0
+  else
+    printf 'unexpected meta_source_quit output\n' >> "$msqdir/failure"
+    record meta_source_quit FAIL 0
+  fi
+fi
+
 # Automatic .hiverc loading ($HIVE_CONF_DIR/.hiverc and ~/.hiverc), --no-hiverc,
-# and repeatable -i init files.
+# silent init execution, and repeatable -i init files.
 mkdir -p "$ARTIFACTS/rc-conf" "$ARTIFACTS/rc-home"
 printf 'SET hivevar:gvar=global_rc;\n' > "$ARTIFACTS/rc-conf/.hiverc"
 printf 'SET hivevar:uvar=user_rc;\n' > "$ARTIFACTS/rc-home/.hiverc"
@@ -494,10 +523,12 @@ cat > "$ARTIFACTS/sql/init_repeatable.sql" <<'SQL'
 SELECT '${hivevar:i1}', '${hivevar:i2}';
 SQL
 if run_case hiverc_auto 0 \
-  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -f '$ARTIFACTS/sql/hiverc_auto.sql'"; then
-  if [ "$(cat "$ARTIFACTS/cases/hiverc_auto/stdout")" = "global_rc,user_rc" ]; then
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' --output-format csv --no-header -f '$ARTIFACTS/sql/hiverc_auto.sql'"; then
+  hdir="$ARTIFACTS/cases/hiverc_auto"
+  if [ "$(cat "$hdir/stdout")" = "global_rc,user_rc" ] && [ ! -s "$hdir/stderr" ]; then
     record hiverc_auto PASS 0
   else
+    printf 'unexpected hiverc_auto stdout/stderr\n' >> "$hdir/failure"
     record hiverc_auto FAIL 0
   fi
 fi
@@ -512,15 +543,18 @@ fi
 printf 'SET hivevar:i1=first;\n' > "$ARTIFACTS/sql/init1.sql"
 printf 'SET hivevar:i2=second;\n' > "$ARTIFACTS/sql/init2.sql"
 if run_case init_repeatable 0 \
-  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' -S --output-format csv --no-header -i '$ARTIFACTS/sql/init1.sql' -i '$ARTIFACTS/sql/init2.sql' -f '$ARTIFACTS/sql/init_repeatable.sql'"; then
-  if [ "$(cat "$ARTIFACTS/cases/init_repeatable/stdout")" = "first,second" ]; then
+  "HOME='$ARTIFACTS/rc-home' HIVE_CONF_DIR='$ARTIFACTS/rc-conf' '$BIN' -u 'hive2://$HOST:$PORT/default' -n '$USER' --auth '$AUTH' --output-format csv --no-header -i '$ARTIFACTS/sql/init1.sql' -i '$ARTIFACTS/sql/init2.sql' -f '$ARTIFACTS/sql/init_repeatable.sql'"; then
+  irdir="$ARTIFACTS/cases/init_repeatable"
+  if [ "$(cat "$irdir/stdout")" = "first,second" ] && [ ! -s "$irdir/stderr" ]; then
     record init_repeatable PASS 0
   else
+    printf 'unexpected init_repeatable stdout/stderr\n' >> "$irdir/failure"
     record init_repeatable FAIL 0
   fi
 fi
 
-# Live server operation logs (--show-logs) and suppression with -S.
+# Live server operation logs (--show-logs), suppression with -S, --progress
+# flag plumbing, and !logs / !progress / !set toggles.
 if run_case show_logs 0 \
   "hive_cmd -d '$DB' --show-logs --output-format csv --no-header -e 'SELECT count(*) FROM e2e_types'"; then
   ldir="$ARTIFACTS/cases/show_logs"
@@ -539,6 +573,48 @@ if run_case show_logs_silent 0 \
   else
     printf 'expected empty stderr with -S\n' >> "$lsdir/failure"
     record show_logs_silent FAIL 0
+  fi
+fi
+if run_case progress_flags 0 \
+  "hive_cmd --progress always --output-format csv --no-header -e 'SELECT 1' && hive_cmd --progress never --output-format csv --no-header -e 'SELECT 2'"; then
+  if [ "$(cat "$ARTIFACTS/cases/progress_flags/stdout")" = "$(printf '1\n2')" ]; then
+    record progress_flags PASS 0
+  else
+    record progress_flags FAIL 0
+  fi
+fi
+if run_case progress_invalid 2 "hive_cmd --progress bogus -e 'SELECT 1'"; then
+  if grep -q 'unsupported progress mode' "$ARTIFACTS/cases/progress_invalid/stderr"; then
+    record progress_invalid PASS 2
+  else
+    record progress_invalid FAIL 2
+  fi
+fi
+cat > "$ARTIFACTS/sql/meta_logs_progress.in" <<'EOF'
+!logs on
+!logs
+!progress on
+!progress
+!set logs off
+!set progress off
+!set
+!logs on
+SELECT count(*) FROM e2e_types;
+!quit
+EOF
+if run_case meta_logs_progress 0 \
+  "cat '$ARTIFACTS/sql/meta_logs_progress.in' | hive_cmd -d '$DB' --output-format csv --no-header"; then
+  mpdir="$ARTIFACTS/cases/meta_logs_progress"
+  if [ "$(cat "$mpdir/stdout")" = "22" ] &&
+     grep -q 'logs = true' "$mpdir/stderr" &&
+     grep -q 'progress = true' "$mpdir/stderr" &&
+     grep -q 'logs = false' "$mpdir/stderr" &&
+     grep -q 'progress = false' "$mpdir/stderr" &&
+     grep -qi 'INFO' "$mpdir/stderr"; then
+    record meta_logs_progress PASS 0
+  else
+    printf 'unexpected meta_logs_progress output/stderr\n' >> "$mpdir/failure"
+    record meta_logs_progress FAIL 0
   fi
 fi
 
@@ -565,7 +641,25 @@ cat > "$ARTIFACTS/hive-site/hive-site.xml" <<EOF
 </configuration>
 EOF
 run_golden hive_site \
-  "HIVE_CONF_DIR='$ARTIFACTS/hive-site' '$BIN' --host '$HOST' -n '$USER' -e 'SELECT 1 AS site'"
+  "HIVE_CONF_DIR='$ARTIFACTS/hive-site' '$BIN' --no-hiverc --host '$HOST' -n '$USER' -e 'SELECT 1 AS site'"
+
+mkdir -p "$ARTIFACTS/hive-site-all"
+cat > "$ARTIFACTS/hive-site-all/hive-site.xml" <<EOF
+<?xml version="1.0"?>
+<configuration>
+  <property><name>hive.server2.thrift.port</name><value>$PORT</value></property>
+  <property><name>hive.server2.authentication</name><value>$AUTH</value></property>
+  <property><name>hive.server2.transport.mode</name><value>all</value></property>
+</configuration>
+EOF
+if run_case hive_site_transport_all 0 \
+  "HIVE_CONF_DIR='$ARTIFACTS/hive-site-all' '$BIN' --no-hiverc --host '$HOST' -n '$USER' --output-format csv --no-header -e 'SELECT 1 AS all_mode'"; then
+  if [ "$(cat "$ARTIFACTS/cases/hive_site_transport_all/stdout")" = "1" ]; then
+    record hive_site_transport_all PASS 0
+  else
+    record hive_site_transport_all FAIL 0
+  fi
+fi
 
 run_golden protocol_v6 "hive_cmd --protocol v6 -e 'SELECT 1 AS x'"
 
@@ -584,7 +678,7 @@ if [ "$SLOW" = "1" ]; then
   cdir="$ARTIFACTS/cases/cancel"
   mkdir -p "$cdir"
   (
-    "$BIN" -u "hive2://$HOST:$PORT/default" -n "$USER" --auth "$AUTH" -d "$DB" \
+    "$BIN" --no-hiverc -u "hive2://$HOST:$PORT/default" -n "$USER" --auth "$AUTH" -d "$DB" \
       -e "SELECT count(*) FROM e2e_types a CROSS JOIN e2e_types b CROSS JOIN e2e_types c CROSS JOIN e2e_types d" \
       >"$cdir/stdout" 2>"$cdir/stderr" &
     pid=$!

@@ -78,6 +78,7 @@ func dialHTTP(cfg Config) (thrift.TTransport, error) {
 
 	dialer := &net.Dialer{Timeout: cfg.ConnectTimeout}
 	ht := &http.Transport{
+		Proxy:           http.ProxyFromEnvironment,
 		DialContext:     dialer.DialContext,
 		TLSClientConfig: tlsCfg,
 	}

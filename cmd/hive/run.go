@@ -21,6 +21,16 @@ var errScriptFailed = errors.New("one or more statements failed")
 // errQuit signals a clean early exit from a script or REPL (quit;/exit;).
 var errQuit = errors.New("quit")
 
+// quitFailedError signals that a sourced script encountered --force failures
+// and then executed quit/exit; the outer script must stop and still exit 1.
+type quitFailedError struct{}
+
+func (quitFailedError) Error() string { return errScriptFailed.Error() }
+
+func (quitFailedError) Is(target error) bool {
+	return target == errQuit || target == errScriptFailed
+}
+
 // runScript executes a script from -e, -f, stdin, an init file or !run. It
 // supports SQL statements terminated by the configured delimiter plus
 // REPL-style "!" meta commands.
@@ -76,6 +86,9 @@ func (s *replState) runScriptWithOpts(ctx context.Context, script string, force,
 			if err != nil {
 				if handleError(err) {
 					return false, err
+				}
+				if quit {
+					return true, failedOrNil(failed)
 				}
 				continue
 			}
@@ -246,7 +259,7 @@ func parseUse(statement string) (string, bool) {
 }
 
 func parseClassicCommand(statement string) (cmd, arg string, ok bool) {
-	s := strings.TrimSpace(stripLeadingComments(statement))
+	s := strings.TrimSpace(stripTrailingComments(stripLeadingComments(statement)))
 	if strings.EqualFold(s, "quit") || strings.EqualFold(s, "exit") {
 		return "quit", "", true
 	}
@@ -260,11 +273,62 @@ func parseClassicCommand(statement string) (cmd, arg string, ok bool) {
 }
 
 func isBareQuit(trimmed, delimiter string) bool {
-	s := strings.TrimSpace(trimmed)
+	s := strings.TrimSpace(stripTrailingComments(stripLeadingComments(trimmed)))
 	if delimiter != "" {
 		s = strings.TrimSpace(strings.TrimSuffix(s, delimiter))
+		s = strings.TrimSpace(stripTrailingComments(s))
 	}
 	return strings.EqualFold(s, "quit") || strings.EqualFold(s, "exit")
+}
+
+func stripTrailingComments(s string) string {
+	for {
+		s = strings.TrimRight(s, " \t\r\n")
+		if strings.HasSuffix(s, "*/") {
+			if idx := strings.LastIndex(s[:len(s)-2], "/*"); idx >= 0 {
+				s = s[:idx]
+				continue
+			}
+		}
+		// Strip a trailing single-line "--" comment on the last line when it
+		// is not inside quotes.
+		lastNL := strings.LastIndexByte(s, '\n')
+		line := s[lastNL+1:]
+		if idx := indexLineComment(line); idx >= 0 {
+			s = s[:lastNL+1+idx]
+			continue
+		}
+		return s
+	}
+}
+
+func indexLineComment(line string) int {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if quote != 0 {
+			if escaped {
+				escaped = false
+				continue
+			}
+			if c == '\\' {
+				escaped = true
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"', '`':
+			quote = c
+		case '-':
+			if i+1 < len(line) && line[i+1] == '-' {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 func stripLeadingComments(s string) string {
