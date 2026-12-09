@@ -1021,12 +1021,11 @@ func validateSaslQop(qop string) error {
 }
 
 func normalizeOutputFormat(format string) string {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "md":
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "md" {
 		return "markdown"
-	default:
-		return strings.ToLower(strings.TrimSpace(format))
 	}
+	return f
 }
 
 func isValidOutputFormat(format string) bool {

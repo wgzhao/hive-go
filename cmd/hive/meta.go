@@ -88,7 +88,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return false, s.handleReconnect(ctx)
 	case "!outputformat":
 		if len(args) != 1 {
-			return false, fmt.Errorf("usage: !outputformat table|vertical|markdown|csv|tsv|dsv|json|jsonl")
+			return false, fmt.Errorf("usage: !outputformat table|vertical|markdown|md|csv|tsv|dsv|json|jsonl")
 		}
 		return false, s.handleSet([]string{"outputformat", args[0]})
 	case "!delimiter":

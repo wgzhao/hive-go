@@ -306,7 +306,11 @@ hive ... --binary-format hex         # text, base64 (default) or hex
   toggles column headers unless `--no-header` is set.
 - `markdown` (alias `md`) renders a GitHub-Flavored Markdown pipe table ready
   to paste into documents, right-aligning numeric columns (`--:`), escaping `|`
-  and `\`, and replacing embedded newlines with `<br>`.
+  and `\`, and replacing embedded newlines with `<br>`. Inline Markdown and raw
+  HTML in cell values are left unescaped to keep raw output readable. With
+  `--no-header`, both the header and separator rows are omitted, producing
+  pipe-delimited rows for appending to an existing Markdown table rather than a
+  standalone GFM table.
 - `dsv` formats delimiter-separated values using `--delimiter-for-dsv` (default
   `|`, supporting escapes like `\t` and `\x01`) with RFC 4180 double-quote
   escaping when a cell contains the delimiter, quotes, or newlines.

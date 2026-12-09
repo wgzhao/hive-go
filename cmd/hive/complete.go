@@ -71,6 +71,7 @@ var outputFormatNames = []string{
 	"json",
 	"jsonl",
 	"markdown",
+	"md",
 	"table",
 	"tsv",
 	"vertical",

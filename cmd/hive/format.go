@@ -154,11 +154,19 @@ func (w *tableWriter) start() error {
 }
 
 func (w *tableWriter) measure() []int {
-	widths := make([]int, len(w.columns))
-	for i, col := range w.columns {
-		widths[i] = displayWidth(escapeText(col.Name))
+	return measureColumnWidths(w.columns, w.rows, escapeText, 0, w.opts.maxColumnWidth, w.maxTotalWidth)
+}
+
+func measureColumnWidths(columns []hive.Column, rows [][]string, escape func(string) string, minWidth, maxColWidth, maxTotalWidth int) []int {
+	widths := make([]int, len(columns))
+	for i, col := range columns {
+		width := minWidth
+		if n := displayWidth(escape(col.Name)); n > width {
+			width = n
+		}
+		widths[i] = width
 	}
-	for _, row := range w.rows {
+	for _, row := range rows {
 		for i, cell := range row {
 			if i < len(widths) {
 				if n := displayWidth(cell); n > widths[i] {
@@ -167,15 +175,15 @@ func (w *tableWriter) measure() []int {
 			}
 		}
 	}
-	if w.opts.maxColumnWidth > 0 {
+	if maxColWidth > 0 {
 		for i, width := range widths {
-			if width > w.opts.maxColumnWidth {
-				widths[i] = w.opts.maxColumnWidth
+			if width > maxColWidth {
+				widths[i] = maxColWidth
 			}
 		}
 	}
-	if w.maxTotalWidth > 0 {
-		fitColumnWidths(widths, w.maxTotalWidth)
+	if maxTotalWidth > 0 {
+		fitColumnWidths(widths, maxTotalWidth)
 	}
 	return widths
 }
@@ -436,34 +444,7 @@ func (w *markdownWriter) start() error {
 }
 
 func (w *markdownWriter) measure() []int {
-	widths := make([]int, len(w.columns))
-	for i, col := range w.columns {
-		width := 3
-		if n := displayWidth(escapeMarkdown(col.Name)); n > width {
-			width = n
-		}
-		widths[i] = width
-	}
-	for _, row := range w.rows {
-		for i, cell := range row {
-			if i < len(widths) {
-				if n := displayWidth(cell); n > widths[i] {
-					widths[i] = n
-				}
-			}
-		}
-	}
-	if w.opts.maxColumnWidth > 0 {
-		for i, width := range widths {
-			if width > w.opts.maxColumnWidth {
-				widths[i] = w.opts.maxColumnWidth
-			}
-		}
-	}
-	if w.maxTotalWidth > 0 {
-		fitColumnWidths(widths, w.maxTotalWidth)
-	}
-	return widths
+	return measureColumnWidths(w.columns, w.rows, escapeMarkdown, 3, w.opts.maxColumnWidth, w.maxTotalWidth)
 }
 
 func (w *markdownWriter) writeRow(cells []string) error {
