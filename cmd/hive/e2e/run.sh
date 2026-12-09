@@ -708,12 +708,12 @@ cat > "$ARTIFACTS/hive-site-qop/hive-site.xml" <<EOF
 <?xml version="1.0"?>
 <configuration>
   <property><name>hive.server2.thrift.port</name><value>$PORT</value></property>
-  <property><name>hive.server2.authentication</name><value>$AUTH</value></property>
+  <property><name>hive.server2.authentication</name><value>NONE</value></property>
   <property><name>hive.server2.thrift.sasl.qop</name><value>auth-conf</value></property>
 </configuration>
 EOF
 if run_case hive_site_sasl_qop 2 \
-  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/hive-site-qop' '$BIN' --no-hiverc --host '$HOST' -n '$USER' -e 'SELECT 1'"; then
+  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_TRANSPORT= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/hive-site-qop' '$BIN' --no-hiverc --host '$HOST' -n '$USER' -e 'SELECT 1'"; then
   if grep -q 'SASL QOP' "$ARTIFACTS/cases/hive_site_sasl_qop/stderr"; then
     record hive_site_sasl_qop PASS 2
   else
@@ -793,8 +793,8 @@ fi
 
 # HIVE_OUTPUT_FORMAT env var and hive.cli.print.header awareness (startup + dynamic SET).
 if run_case env_format_and_header 0 \
-  "HIVE_OUTPUT_FORMAT=csv hive_cmd -S -e \"SELECT 1 AS a, 'hi' AS b\" && HIVE_OUTPUT_FORMAT=csv hive_cmd -S --output-format csv --hiveconf hive.cli.print.header=false -e 'SELECT 10 AS a; SET hive.cli.print.header=true; SELECT 20 AS b; SET hive.cli.print.header=false; SELECT 30 AS c;'"; then
-  if [ "$(cat "$ARTIFACTS/cases/env_format_and_header/stdout")" = "$(printf 'a,b\n1,hi\n10\nb\n20\n30')" ]; then
+  "HIVE_OUTPUT_FORMAT=csv hive_cmd -S -e \"SELECT 1 AS a, 'hi' AS b\" && HIVE_OUTPUT_FORMAT=csv hive_cmd -S --output-format csv --hiveconf hive.cli.print.header=false -e 'SELECT 10 AS a; SET hive.cli.print.header=true; SELECT 20 AS b; SET hive.cli.print.header=false; SELECT 30 AS c;' && hive_cmd -S --output-format csv --no-header -e 'SELECT 40 AS d; SET hive.cli.print.header=true; SELECT 50 AS e;'"; then
+  if [ "$(cat "$ARTIFACTS/cases/env_format_and_header/stdout")" = "$(printf 'a,b\n1,hi\n10\nb\n20\n30\n40\n50')" ]; then
     record env_format_and_header PASS 0
   else
     printf 'unexpected env_format_and_header output\n' >> "$ARTIFACTS/cases/env_format_and_header/failure"
@@ -806,8 +806,23 @@ fi
 if run_case max_width 0 \
   "hive_cmd --max-width 25 -e \"SELECT 1 AS id, 'abcdefghijklmnopqrstuvwxyz0123456789' AS long_col\""; then
   mwdir="$ARTIFACTS/cases/max_width"
-  max_len=$(awk '{ if (length($0) > m) m = length($0) } END { print m+0 }' "$mwdir/stdout")
-  if [ "$max_len" -le 25 ] && grep -q '…' "$mwdir/stdout"; then
+  max_len=$(
+    for loc in C.UTF-8 en_US.UTF-8 "${LANG:-}"; do
+      [ -n "$loc" ] || continue
+      LC_ALL="$loc"
+      _probe='…'
+      if [ "${#_probe}" -eq 1 ]; then
+        break
+      fi
+    done
+    max=0
+    while IFS= read -r line; do
+      n=${#line}
+      [ "$n" -gt "$max" ] && max=$n
+    done < "$mwdir/stdout"
+    printf '%d' "$max"
+  )
+  if [ "$max_len" -gt 0 ] && [ "$max_len" -le 25 ] && grep -q '…' "$mwdir/stdout"; then
     record max_width PASS 0
   else
     printf 'max_width exceeded: max_len=%s\n' "$max_len" >> "$mwdir/failure"

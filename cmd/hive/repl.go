@@ -24,6 +24,7 @@ type replState struct {
 	delimiterForDSV string
 	nullString      string
 	noHeader        bool
+	noHeaderForced  bool
 	maxWidth        int
 	autoWidth       bool
 	verbose         bool
@@ -58,6 +59,7 @@ func newReplState(client *hive.Client, opts *resolvedOptions, baseOut io.Writer)
 		delimiterForDSV: opts.delimiterForDSV,
 		nullString:      opts.nullString,
 		noHeader:        opts.noHeader,
+		noHeaderForced:  opts.noHeaderForced,
 		maxWidth:        opts.maxWidth,
 		autoWidth:       opts.autoWidth,
 		verbose:         opts.verbose,
@@ -263,7 +265,7 @@ func (s *replState) executeOne(ctx context.Context, statement string) error {
 		s.completer.onUseDB(database)
 	}
 	if prefix, name, rhs, ok := s.vars.applySetStatement(expanded); ok {
-		if (prefix == "" || prefix == "hiveconf") && strings.EqualFold(name, "hive.cli.print.header") {
+		if !s.noHeaderForced && (prefix == "" || prefix == "hiveconf") && strings.EqualFold(name, "hive.cli.print.header") {
 			if b, err := parseBoolSetting(rhs); err == nil {
 				s.noHeader = !b
 			}

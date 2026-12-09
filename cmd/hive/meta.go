@@ -407,7 +407,7 @@ func (s *replState) handleConnect(ctx context.Context, args []string) error {
 		if strings.EqualFold(k, "hive.variable.substitute") {
 			s.vars.updateSubstitute(v)
 		}
-		if strings.EqualFold(k, "hive.cli.print.header") {
+		if !s.noHeaderForced && strings.EqualFold(k, "hive.cli.print.header") {
 			if b, err := parseBoolSetting(v); err == nil {
 				s.noHeader = !b
 			}

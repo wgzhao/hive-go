@@ -10,8 +10,7 @@ import (
 // BeelineConfig holds connection defaults and named URL aliases loaded from
 // beeline-hs2-connection.xml and beeline-site.xml.
 type BeelineConfig struct {
-	// Properties holds all beeline.hs2.connection.* properties (suffix lowercased
-	// is not performed; keys are stored as in XML).
+	// Properties holds all beeline.hs2.connection.* properties with lowercased keys.
 	Properties map[string]string
 	// Aliases maps named connection aliases from beeline.hs2.jdbc.url.<name>
 	// (excluding "default") to their JDBC/hive2 URL strings.

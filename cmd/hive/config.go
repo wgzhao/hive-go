@@ -29,6 +29,7 @@ type resolvedOptions struct {
 	outputFile      string
 	nullString      string
 	noHeader        bool
+	noHeaderForced  bool
 	verbose         bool
 	timing          bool
 	silent          bool
@@ -186,6 +187,7 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		outputFile:      o.outputFile,
 		nullString:      nullString,
 		noHeader:        o.noHeader,
+		noHeaderForced:  o.noHeader,
 		verbose:         o.verbose,
 		timing:          o.timing,
 		silent:          o.silent,
@@ -507,13 +509,12 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 	}
 
 	// Fail fast if SASL QOP requires auth-int or auth-conf (not supported in
-	// SASL PLAIN binary mode).
+	// SASL PLAIN binary mode). An explicit URL ;saslQop= overrides site defaults.
 	if urlSaslQop != "" {
 		if err := validateSaslQop(urlSaslQop); err != nil {
 			return nil, fmt.Errorf("URL saslQop: %w", err)
 		}
-	}
-	if siteSaslQop != "" && cfg.Transport == hive.TransportBinary && cfg.Auth != hive.AuthNosASL {
+	} else if siteSaslQop != "" && cfg.Transport == hive.TransportBinary && cfg.Auth != hive.AuthNosASL {
 		if err := validateSaslQop(siteSaslQop); err != nil {
 			return nil, fmt.Errorf("hive.server2.thrift.sasl.qop: %w", err)
 		}

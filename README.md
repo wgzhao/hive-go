@@ -306,8 +306,11 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 - `dsv` formats delimiter-separated values using `--delimiter-for-dsv` (default
   `|`, supporting escapes like `\t` and `\x01`) with RFC 4180 double-quote
   escaping when a cell contains the delimiter, quotes, or newlines.
-- `--max-width auto` caps total interactive table width to the terminal width
-  via `term.GetSize` (or pass a positive integer `N` to cap to `N` display cells).
+- `--max-width auto` caps total interactive table/vertical width to the
+  terminal width via `term.GetSize` (or pass a positive integer `N` to cap to
+  `N` display cells). Each table column keeps at least one cell of content, so
+  values smaller than `1 + 4*columns` cannot be honored with the ASCII border
+  style (and vertical `name: value` lines have a minimum of 4 cells).
 - Table/vertical/TSV escape control characters visibly (`\n`, `\t`, `\r`, `\\`).
   Column widths use terminal display width, so CJK and emoji align correctly.
   Ambiguous-width characters count as one cell so layout is locale-independent.

@@ -419,16 +419,24 @@ func (w *verticalWriter) WriteRow(row hive.Row) error {
 			col = w.columns[i]
 		}
 		text := escapeText(formatCell(col, value, w.opts))
+		nameWidth := w.nameWidth
 		cellCap := w.opts.maxColumnWidth
-		if cellCap == 0 && w.maxTotalWidth > 0 {
-			if avail := w.maxTotalWidth - w.nameWidth - 2; avail > 0 {
+		if w.maxTotalWidth > 0 {
+			if nameWidth+3 > w.maxTotalWidth {
+				nameWidth = max(1, (w.maxTotalWidth-2)/2)
+			}
+			avail := max(1, w.maxTotalWidth-nameWidth-2)
+			if cellCap == 0 || avail < cellCap {
 				cellCap = avail
+			}
+			if displayWidth(name) > nameWidth {
+				name = truncateDisplay(name, nameWidth)
 			}
 		}
 		if cellCap > 0 {
 			text = truncateDisplay(text, cellCap)
 		}
-		padding := strings.Repeat(" ", max(0, w.nameWidth-displayWidth(name)))
+		padding := strings.Repeat(" ", max(0, nameWidth-displayWidth(name)))
 		if _, err := fmt.Fprintf(w.out, "%s%s: %s\n", padding, name, text); err != nil {
 			return err
 		}
