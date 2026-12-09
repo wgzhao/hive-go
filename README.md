@@ -144,10 +144,10 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 
 ## Status
 
-**v0.3.0 is the current release.** It adds TLS and HTTP/HTTPS transport, live
-operation log streaming and progress reporting, dynamic `SET` variable
-synchronization, classic Hive 3.x CLI compatibility, and REPL syntax
-highlighting. The client is functional and verified, but the project is
+**v0.4.0 is the current release.** It adds multi-host failover, proxy-user
+impersonation, Beeline configuration and saved-connection compatibility, the
+`dsv` output format, `-o/--output-file`, `--max-width`, and REPL tab
+completion. The client is functional and verified, but the project is
 pre-1.0: CLI flags and the Go API may change, and it has not been hardened for
 every production environment. See the [changelog](CHANGELOG.md) for release
 contents.

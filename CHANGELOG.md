@@ -5,6 +5,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-09
+
+### Added
+
+- Multi-host connection URLs (`hive2://host1[:port],host2[:port]/db`) and
+  `Config.Hosts`, tried sequentially in the listed order without ZooKeeper;
+  `Connect` updates `Host`/`Port` to the endpoint that succeeded and reports
+  the last failure when every endpoint is unreachable.
+- HiveServer2 proxy-user impersonation via `--proxy-user`, `HIVE_PROXY_USER`,
+  `;hive.server2.proxy.user=...`, and `Config.ProxyUser`.
+- Beeline configuration compatibility: defaults from `beeline-site.xml` and
+  `beeline-hs2-connection.xml` (`~/.beeline`, `BEELINE_CONF_DIR`,
+  `HIVE_CONF_DIR`) and saved connection aliases selected with
+  `-c/--connection`, `HIVE_CONNECTION`, or `!connect @<alias>`.
+- `dsv` output format with `--delimiter-for-dsv` / `HIVE_DELIMITER_FOR_DSV`
+  (default `|`, supporting escapes such as `\t` and `\x01`) and RFC 4180
+  quoting when a value contains the delimiter, quotes, or newlines.
+- `-o/--output-file` to write query result data to a file instead of stdout.
+- `--max-width auto|N` to cap table and vertical output to the terminal width
+  or a display-cell budget, plus `!set maxwidth`.
+- `HIVE_OUTPUT_FORMAT` as a default output format and `hive.cli.print.header`
+  support from `hive-site.xml`, `--hiveconf`, or dynamic `SET`; an explicit
+  `--no-header` always wins.
+- REPL tab completion for Hive SQL keywords, `!` meta commands, `!set` keys and
+  values, `@alias` connections, and lazily cached database/table names that
+  refresh on `USE <db>` or `!rehash`.
+- Meta commands: `!describe [extended|formatted]`, `!rehash`, `!connect`,
+  `!reconnect`, `!sh`, `!script`, and `!reset`; `!set` gained
+  `delimiterfordsv` and `maxwidth`.
+- `Config.Hosts` and `Config.ProxyUser` in the public Go API.
+
+### Changed
+
+- Multiple hosts in a JDBC-style URL are parsed as failover endpoints instead
+  of being rejected.
+- `--url` and `--connection` are mutually exclusive.
+- An explicit URL `;saslQop=` overrides the `hive.server2.thrift.sasl.qop`
+  site default, and `auth-int`/`auth-conf` fail fast in binary SASL mode.
+- `hive-site.xml` `hive.server2.thrift.bind.host` is honored; wildcard bind
+  addresses (`0.0.0.0`, `::`) fall back to `localhost`.
+
+### Fixed
+
+- `--no-header` is no longer overridden by a later dynamic
+  `SET hive.cli.print.header=true`.
+- Vertical output with `--max-width` now truncates column names as well as
+  values and keeps `name: value` lines within the requested width.
+
 ## [0.3.0] - 2026-12-08
 
 ### Added
@@ -130,7 +178,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/wgzhao/hive-go/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/wgzhao/hive-go/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wgzhao/hive-go/releases/tag/v0.2.0
 [0.1.0]: https://github.com/wgzhao/hive-go/releases/tag/v0.1.0

@@ -3,7 +3,8 @@
 ## Supported versions
 
 Security fixes target the latest tagged release and the `master` branch. The
-project is pre-1.0; fixes are typically released on `master` first.
+project is pre-1.0; fixes are typically released on `master` first, followed by
+a patch release when applicable.
 
 ## Reporting a vulnerability
 
@@ -51,9 +52,9 @@ In scope:
 
 Out of scope (documented limitations or third-party behavior):
 
-- The absence of TLS, Kerberos/GSSAPI, or HTTP transport. These are explicit
-  v1 limitations; LDAP without TLS sends credentials in cleartext, as warned in
-  the README.
+- The absence of Kerberos/GSSAPI, ZooKeeper service discovery, or custom SASL
+  mechanisms. These are documented limitations; LDAP without TLS sends
+  credentials in cleartext, as warned in the README.
 - Vulnerabilities in Apache Hive, the Thrift runtime, the JDBC/HiveServer2
   server, or a compromised endpoint.
 - SQL authorization or privileges enforced by the server. `hive-go` is a client
