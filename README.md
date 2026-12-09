@@ -38,7 +38,7 @@ so the machine running it does not need a JVM, Hadoop client libraries,
 
 `hive` is intentionally narrower than Beeline: it connects, runs SQL, streams
 result sets, supports a REPL and scripts, and prints results as tables,
-vertical blocks, CSV, TSV, or JSON.
+vertical blocks, Markdown tables, CSV, TSV, DSV, or JSON.
 
 ## Highlights
 
@@ -48,7 +48,7 @@ vertical blocks, CSV, TSV, or JSON.
   HTTP/HTTPS transport, optional TLS, SASL PLAIN (`NONE`/`LDAP`), `NOSASL`, and
   protocol V10 or V6.
 - **Script-friendly by design.** Result data goes to stdout (or `-o FILE`),
-  diagnostics to stderr, with stable exit codes and seven output formats.
+  diagnostics to stderr, with stable exit codes and eight output formats.
 - **A REPL you can live in.** Tab auto-completion, syntax highlighting, history,
   `!` meta commands, multiple statements, and Ctrl-C query cancellation that
   keeps the session usable.
@@ -285,6 +285,7 @@ hive ... --hivevar day=2026-11-07 \
 ```bash
 hive ... --output-format table       # default, Beeline-like borders
 hive ... --output-format vertical
+hive ... --output-format markdown    # GitHub-Flavored Markdown table (alias: md)
 hive ... --output-format csv
 hive ... --output-format tsv
 hive ... --output-format dsv --delimiter-for-dsv '|'   # custom delimiter (e.g. '\x01')
@@ -303,6 +304,9 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 - `HIVE_OUTPUT_FORMAT` sets the default output format, and
   `hive.cli.print.header` (via `hive-site.xml`, `--hiveconf`, or dynamic `SET`)
   toggles column headers unless `--no-header` is set.
+- `markdown` (alias `md`) renders a GitHub-Flavored Markdown pipe table ready
+  to paste into documents, right-aligning numeric columns (`--:`), escaping `|`
+  and `\`, and replacing embedded newlines with `<br>`.
 - `dsv` formats delimiter-separated values using `--delimiter-for-dsv` (default
   `|`, supporting escapes like `\t` and `\x01`) with RFC 4180 double-quote
   escaping when a cell contains the delimiter, quotes, or newlines.
@@ -320,12 +324,15 @@ hive ... --binary-format hex         # text, base64 (default) or hex
   incrementally. HiveServer2 returns DECIMAL, DATE, TIMESTAMP, CHAR/VARCHAR,
   and complex values (ARRAY/MAP/STRUCT) as strings, so those remain JSON
   strings; this avoids precision loss and matches the server representation.
-- Table and vertical output buffer the result for optimal column widths. With
-  `--stream`, a table buffers the first 1000 rows and then writes rows as they
-  arrive; if a later value is wider than the current column, a new table block
-  is started with wider columns instead of truncating the value.
-- `--max-column-width` truncates table/vertical cells to a display width and
-  applies only to those formats; CSV, TSV, JSON and JSONL are never truncated.
+- Table, vertical, and markdown output buffer the result for optimal column
+  widths. With `--stream`, table and markdown output buffer the first 1000 rows
+  and then write rows as they arrive; for `table`, a wider later value starts a
+  new table block instead of truncating, while `markdown` keeps a single table
+  and writes wider cells untruncated unless `--max-column-width` or
+  `--max-width` is set.
+- `--max-column-width` truncates table/vertical/markdown cells to a display
+  width and applies only to those formats; CSV, TSV, DSV, JSON and JSONL are
+  never truncated.
 - `--fetch-size` controls rows per `FetchResults` call (default 1000). The client
   keeps fetching until the server returns an empty batch; Hive 3 has been
   observed to return `hasMoreRows=false` while more rows exist, so
@@ -353,7 +360,7 @@ Meta commands:
 !connect <url|@alias> [u] [p]    connect to another HiveServer2 endpoint
 !reconnect                       reconnect the current HiveServer2 session
 !sh <command>                    run a local shell command
-!outputformat FMT                table, vertical, csv, tsv, dsv, json or jsonl
+!outputformat FMT                table, vertical, markdown, csv, tsv, dsv, json or jsonl
 !delimiter STR                   set the statement delimiter (default ;)
 !run <file>                      execute a script (alias: !source)
 !history                         show command history
@@ -477,8 +484,8 @@ The IDL is `internal/tcliservice/TCLIService.thrift` (Apache Hive 4.0.0).
 - No Kerberos/GSSAPI, ZooKeeper service discovery, or custom SASL mechanisms.
 - Complex type metadata from HiveServer2 is a primitive `ARRAY`/`MAP`/`STRUCT`
   entry, so the CLI displays those names rather than `ARRAY<STRING>`.
-- Table and vertical output buffer the full result set unless `--stream` is
-  used; CSV, TSV, JSON and JSONL stream.
+- Table, vertical, and markdown output buffer the full result set unless
+  `--stream` is used; CSV, TSV, DSV, JSON and JSONL stream.
 - No SQL parser; statements are sent to the server as written.
 - No Kerberos means this cannot connect to most Kerberized production clusters.
 

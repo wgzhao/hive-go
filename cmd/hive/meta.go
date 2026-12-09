@@ -88,7 +88,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return false, s.handleReconnect(ctx)
 	case "!outputformat":
 		if len(args) != 1 {
-			return false, fmt.Errorf("usage: !outputformat table|vertical|csv|tsv|dsv|json|jsonl")
+			return false, fmt.Errorf("usage: !outputformat table|vertical|markdown|csv|tsv|dsv|json|jsonl")
 		}
 		return false, s.handleSet([]string{"outputformat", args[0]})
 	case "!delimiter":
@@ -465,7 +465,7 @@ func (s *replState) handleSet(args []string) error {
 	value := strings.Join(args[1:], " ")
 	switch key {
 	case "outputformat", "format":
-		format := strings.ToLower(value)
+		format := normalizeOutputFormat(value)
 		if isValidOutputFormat(format) {
 			s.format = format
 			return nil
@@ -614,7 +614,8 @@ func printMetaHelp(w *os.File) {
   !connect <url|@alias> [u] [p]    connect to another HiveServer2 endpoint
   !reconnect                       reconnect the current HiveServer2 session
   !sh <command>                    run a local shell command
-  !outputformat FMT                table, vertical, csv, tsv, dsv, json or jsonl
+  !outputformat FMT                table, vertical, markdown, csv, tsv, dsv,
+                                   json or jsonl
   !delimiter STR                   set the statement delimiter (default ;)
   !run <file>                      execute a script (alias: !source)
   !history                         show command history

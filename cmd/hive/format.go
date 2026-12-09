@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/mattn/go-runewidth"
 	hive "github.com/wgzhao/hive-go"
@@ -32,6 +33,8 @@ func newResultWriter(opts *resolvedOptions, out io.Writer) resultWriter {
 			nameWidth:     1,
 			maxTotalWidth: effectiveMaxWidth(opts, out),
 		}
+	case "markdown":
+		return newMarkdownWriter(opts, out)
 	case "csv":
 		return &csvResultWriter{csv: csv.NewWriter(out), opts: opts}
 	case "tsv":
@@ -341,7 +344,11 @@ func writeTableRow(b *strings.Builder, cells []string, widths []int, numeric []b
 }
 
 func pad(s string, width int, right bool) string {
-	if displayWidth(s) > width {
+	return padCell(s, width, right, true)
+}
+
+func padCell(s string, width int, right, truncate bool) string {
+	if truncate && displayWidth(s) > width {
 		s = truncateDisplay(s, width)
 	}
 	n := displayWidth(s)
@@ -353,6 +360,170 @@ func pad(s string, width int, right bool) string {
 		return spaces + s
 	}
 	return s + spaces
+}
+
+type markdownWriter struct {
+	out           io.Writer
+	opts          *resolvedOptions
+	columns       []hive.Column
+	rows          [][]string
+	maxTotalWidth int
+
+	stream  bool
+	started bool
+	widths  []int
+	numeric []bool
+}
+
+func newMarkdownWriter(opts *resolvedOptions, out io.Writer) *markdownWriter {
+	return &markdownWriter{
+		out:           out,
+		opts:          opts,
+		maxTotalWidth: effectiveMaxWidth(opts, out),
+		stream:        opts.stream,
+	}
+}
+
+func (w *markdownWriter) WriteHeader(columns []hive.Column) error {
+	w.columns = columns
+	w.numeric = make([]bool, len(columns))
+	for i, col := range columns {
+		w.numeric[i] = isNumericType(col.TypeID)
+	}
+	return nil
+}
+
+func (w *markdownWriter) WriteRow(row hive.Row) error {
+	cells := make([]string, len(row))
+	for i, value := range row {
+		col := hive.Column{}
+		if i < len(w.columns) {
+			col = w.columns[i]
+		}
+		cells[i] = escapeMarkdown(formatCell(col, value, w.opts))
+	}
+	if w.stream && w.started {
+		return w.writeRow(cells)
+	}
+	w.rows = append(w.rows, cells)
+	if w.stream && len(w.rows) >= tableStreamBuffer {
+		return w.start()
+	}
+	return nil
+}
+
+func (w *markdownWriter) start() error {
+	if w.started {
+		return nil
+	}
+	w.widths = w.measure()
+	var b strings.Builder
+	if !w.opts.noHeader {
+		writeMarkdownRow(&b, markdownHeaderCells(w.columns), w.widths, nil, true)
+		writeMarkdownSeparator(&b, w.widths, w.numeric)
+	}
+	for _, row := range w.rows {
+		writeMarkdownRow(&b, row, w.widths, w.numeric, true)
+	}
+	if b.Len() > 0 {
+		if _, err := io.WriteString(w.out, b.String()); err != nil {
+			return err
+		}
+	}
+	w.rows = nil
+	w.started = true
+	return nil
+}
+
+func (w *markdownWriter) measure() []int {
+	widths := make([]int, len(w.columns))
+	for i, col := range w.columns {
+		width := 3
+		if n := displayWidth(escapeMarkdown(col.Name)); n > width {
+			width = n
+		}
+		widths[i] = width
+	}
+	for _, row := range w.rows {
+		for i, cell := range row {
+			if i < len(widths) {
+				if n := displayWidth(cell); n > widths[i] {
+					widths[i] = n
+				}
+			}
+		}
+	}
+	if w.opts.maxColumnWidth > 0 {
+		for i, width := range widths {
+			if width > w.opts.maxColumnWidth {
+				widths[i] = w.opts.maxColumnWidth
+			}
+		}
+	}
+	if w.maxTotalWidth > 0 {
+		fitColumnWidths(widths, w.maxTotalWidth)
+	}
+	return widths
+}
+
+func (w *markdownWriter) writeRow(cells []string) error {
+	truncate := w.opts.maxColumnWidth > 0 || w.maxTotalWidth > 0
+	var b strings.Builder
+	writeMarkdownRow(&b, cells, w.widths, w.numeric, truncate)
+	_, err := io.WriteString(w.out, b.String())
+	return err
+}
+
+func (w *markdownWriter) Close() error {
+	if len(w.columns) == 0 {
+		return nil
+	}
+	if !w.started {
+		return w.start()
+	}
+	return nil
+}
+
+func markdownHeaderCells(columns []hive.Column) []string {
+	cells := make([]string, len(columns))
+	for i, col := range columns {
+		cells[i] = escapeMarkdown(col.Name)
+	}
+	return cells
+}
+
+func writeMarkdownSeparator(b *strings.Builder, widths []int, numeric []bool) {
+	b.WriteByte('|')
+	for i, width := range widths {
+		b.WriteByte(' ')
+		right := numeric != nil && i < len(numeric) && numeric[i]
+		switch {
+		case width <= 1:
+			b.WriteByte('-')
+		case right:
+			b.WriteString(strings.Repeat("-", width-1))
+			b.WriteByte(':')
+		default:
+			b.WriteString(strings.Repeat("-", width))
+		}
+		b.WriteString(" |")
+	}
+	b.WriteByte('\n')
+}
+
+func writeMarkdownRow(b *strings.Builder, cells []string, widths []int, numeric []bool, truncate bool) {
+	b.WriteByte('|')
+	for i, width := range widths {
+		cell := ""
+		if i < len(cells) {
+			cell = cells[i]
+		}
+		right := numeric != nil && i < len(numeric) && numeric[i]
+		b.WriteByte(' ')
+		b.WriteString(padCell(cell, width, right, truncate))
+		b.WriteString(" |")
+	}
+	b.WriteByte('\n')
 }
 
 // widthCondition fixes ambiguous characters at width 1. The package-level
@@ -699,6 +870,38 @@ func formatBinary(text, format string) string {
 	default:
 		return base64.StdEncoding.EncodeToString([]byte(text))
 	}
+}
+
+func escapeMarkdown(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '|':
+			b.WriteString(`\|`)
+		case '\r':
+			if i+size < len(s) && s[i+size] == '\n' {
+				i += size
+				_, size = utf8.DecodeRuneInString(s[i:])
+			}
+			b.WriteString("<br>")
+		case '\n':
+			b.WriteString("<br>")
+		case '\t':
+			b.WriteByte(' ')
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		i += size
+	}
+	return b.String()
 }
 
 func escapeText(s string) string {

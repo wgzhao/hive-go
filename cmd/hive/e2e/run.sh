@@ -236,6 +236,8 @@ run_golden basic_table \
   "hive_cmd -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_vertical \
   "hive_cmd --output-format vertical -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
+run_golden basic_markdown \
+  "hive_cmd --output-format markdown -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_csv \
   "hive_cmd --output-format csv -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_tsv \
@@ -763,6 +765,27 @@ if run_case beeline_alias_unknown 2 \
     record beeline_alias_unknown PASS 2
   else
     record beeline_alias_unknown FAIL 2
+  fi
+fi
+
+# Markdown output format (GFM escaping, wide chars, md alias, and --no-header).
+cat > "$ARTIFACTS/sql/markdown.sql" <<'SQL'
+SELECT 17 AS id, 'a|b' AS p, 'c\\d' AS bs, 'x\ny' AS nl, '中文😀' AS wide;
+SQL
+cat > "$ARTIFACTS/expected_md.txt" <<'EOF'
+| id  | p    | bs   | nl     | wide   |
+| --: | ---- | ---- | ------ | ------ |
+|  17 | a\|b | c\\d | x<br>y | 中文😀 |
+|   2 | ok  |
+EOF
+if run_case markdown_output 0 \
+  "hive_cmd --output-format md -f '$ARTIFACTS/sql/markdown.sql' && hive_cmd --output-format markdown --no-header -e \"SELECT 2 AS id, 'ok' AS s\""; then
+  if diff -u "$ARTIFACTS/expected_md.txt" "$ARTIFACTS/cases/markdown_output/stdout" > "$ARTIFACTS/cases/markdown_output/diff"; then
+    rm -f "$ARTIFACTS/cases/markdown_output/diff"
+    record markdown_output PASS 0
+  else
+    printf 'unexpected markdown_output stdout (see diff)\n' >> "$ARTIFACTS/cases/markdown_output/failure"
+    record markdown_output FAIL 0
   fi
 fi
 

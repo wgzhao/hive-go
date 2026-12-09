@@ -51,15 +51,16 @@ Execution options:
                             (default: auto)
 
 Output options:
-      --output-format FMT   table, vertical, csv, tsv, dsv, json or jsonl
-                            (default: table)
+      --output-format FMT   table, vertical, markdown (md), csv, tsv, dsv,
+                            json or jsonl (default: table)
       --delimiter-for-dsv S field delimiter for dsv format (default: |; supports
                             escapes such as \t and \x01)
   -o, --output-file FILE    write query results to FILE instead of stdout
       --null-string STR     text used for NULL (default: NULL)
       --null-empty          render NULL as an empty string
       --no-header           omit the header row for tabular output
-      --max-column-width N  truncate table/vertical cells to N display cells
+      --max-column-width N  truncate table/vertical/markdown cells to N display
+                            cells
       --max-width SPEC      cap total table width to terminal width (auto) or N
                             display cells (0 disables; default: 0)
       --stream              stream table rows instead of buffering the result
