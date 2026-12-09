@@ -47,10 +47,11 @@ vertical blocks, CSV, TSV, or JSON.
 - **Speaks HiveServer2 natively.** Thrift `TCLIService` over binary or
   HTTP/HTTPS transport, optional TLS, SASL PLAIN (`NONE`/`LDAP`), `NOSASL`, and
   protocol V10 or V6.
-- **Script-friendly by design.** Result data goes to stdout, diagnostics to
-  stderr, with stable exit codes and six output formats.
-- **A REPL you can live in.** History, `!` meta commands, multiple statements,
-  and Ctrl-C query cancellation that keeps the session usable.
+- **Script-friendly by design.** Result data goes to stdout (or `-o FILE`),
+  diagnostics to stderr, with stable exit codes and seven output formats.
+- **A REPL you can live in.** Tab auto-completion, syntax highlighting, history,
+  `!` meta commands, multiple statements, and Ctrl-C query cancellation that
+  keeps the session usable.
 - **Fits an existing cluster.** Reads `hive-site.xml` and `HIVE_*` environment
   variables, with flags taking precedence.
 - **Proven against real servers.** The E2E suite runs against Hive 3.1 and 4.0,
@@ -115,16 +116,18 @@ hive -u hive2://127.0.0.1:10000/default -n hive \
 URL forms accepted:
 
 ```
-hive2://[user[:password]@]host[:port][/database]
+hive2://[user[:password]@]host1[:port][,host2[:port]][/database]
 hive://[user[:password]@]host[:port][/database]
 jdbc:hive2://host:10000/default;auth=NONE
 ```
 
-`;auth=...`, `;transportMode=...`, `;httpPath=...`, `;ssl=...`, and
-`;hiveconf:...`/`;hivevar:...` parameters are recognized in `;` or `?` form.
-Unknown properties are ignored; known unsupported ones (for example
-`principal`, `serviceDiscoveryMode`, and `zookeeperNamespace`) fail with an
-explicit error.
+Comma-separated host lists perform sequential failover without requiring
+ZooKeeper. `;auth=...`, `;transportMode=...`, `;httpPath=...`, `;ssl=...`,
+`;hive.server2.proxy.user=...`, and `;hiveconf:...`/`;hivevar:...` parameters
+are recognized in `;` or `?` form. Unknown properties are ignored; known
+unsupported ones (for example `principal`, `serviceDiscoveryMode`,
+`zookeeperNamespace`, and `saslQop=auth-int|auth-conf`) fail with an explicit
+error.
 
 ## Why another client?
 
@@ -205,27 +208,37 @@ hive -u "jdbc:hive2://127.0.0.1:10001/default;transportMode=http;httpPath=cliser
 Precedence (highest first):
 
 1. command-line flags
-2. values in `--url`
+2. values in `--url` (or `-c/--connection` alias)
 3. environment variables
-4. `hive-site.xml` (`HIVE_CONF_DIR`, then `$HIVE_HOME/conf`)
-5. defaults (`localhost:10000`, `none`)
+4. `beeline-hs2-connection.xml` / `beeline-site.xml` (`~/.beeline`,
+   `BEELINE_CONF_DIR`, `HIVE_CONF_DIR`)
+5. `hive-site.xml` (`HIVE_CONF_DIR`, then `$HIVE_HOME/conf`)
+6. defaults (`localhost:10000`, `none`)
 
 Environment variables:
 
 ```
-HIVE_SERVER2_URL  HIVE_URL
-HIVE_HOST  HIVE_PORT  HIVE_DATABASE  HIVE_USER  HIVE_PASSWORD
+HIVE_SERVER2_URL  HIVE_URL  HIVE_CONNECTION
+HIVE_HOST  HIVE_PORT  HIVE_DATABASE  HIVE_USER  HIVE_PASSWORD  HIVE_PROXY_USER
 HIVE_AUTH  HIVE_TRANSPORT  HIVE_HTTP_PATH
 HIVE_SSL  HIVE_SSL_CA  HIVE_SSL_INSECURE
-HIVE_PROTOCOL  HIVE_FETCH_SIZE  HIVE_SHOW_LOGS  HIVE_PROGRESS
-HIVE_CONF_DIR  HIVE_HOME  NO_COLOR
+HIVE_PROTOCOL  HIVE_FETCH_SIZE  HIVE_OUTPUT_FORMAT  HIVE_DELIMITER_FOR_DSV
+HIVE_SHOW_LOGS  HIVE_PROGRESS
+HIVE_CONF_DIR  HIVE_HOME  BEELINE_CONF_DIR  NO_COLOR
 ```
 
-`hive-site.xml` is read for `hive.server2.thrift.port`,
-`hive.server2.thrift.http.port`, `hive.server2.thrift.http.path`,
-`hive.server2.authentication`, `hive.server2.transport.mode`, and
-`hive.server2.use.SSL`, and all properties are seeded into `${hiveconf:...}`
-lookup.
+`hive-site.xml` is read for `hive.server2.thrift.bind.host`,
+`hive.server2.thrift.port`, `hive.server2.thrift.http.port`,
+`hive.server2.thrift.http.path`, `hive.server2.authentication`,
+`hive.server2.transport.mode`, `hive.server2.use.SSL`, and
+`hive.server2.thrift.sasl.qop` (failing fast if `auth-int` or `auth-conf` is
+required in binary SASL mode), and all properties are seeded into
+`${hiveconf:...}` lookup.
+
+Saved connection aliases from `beeline-site.xml` (`beeline.hs2.jdbc.url.<name>`)
+can be selected with `-c/--connection <name>` or `!connect @<name>`, and default
+connection properties in `beeline-hs2-connection.xml` (`beeline.hs2.connection.*`)
+are loaded automatically.
 
 ## Scripts and variables
 
@@ -274,15 +287,30 @@ hive ... --output-format table       # default, Beeline-like borders
 hive ... --output-format vertical
 hive ... --output-format csv
 hive ... --output-format tsv
+hive ... --output-format dsv --delimiter-for-dsv '|'   # custom delimiter (e.g. '\x01')
 hive ... --output-format json
 hive ... --output-format jsonl       # one JSON object per line
+hive ... -o results.csv              # write query results directly to a file
 hive ... --no-header --null-string '<null>'
 hive ... --null-empty --max-column-width 40
+hive ... --max-width auto            # cap table width to terminal width (or N cells)
 hive ... --stream                    # stream table rows instead of buffering
 hive ... --binary-format hex         # text, base64 (default) or hex
 ```
 
-- Result data goes to stdout; status, errors, info, and timing go to stderr.
+- Result data goes to stdout (or the file given by `-o/--output-file`); status,
+  errors, info, and timing go to stderr.
+- `HIVE_OUTPUT_FORMAT` sets the default output format, and
+  `hive.cli.print.header` (via `hive-site.xml`, `--hiveconf`, or dynamic `SET`)
+  toggles column headers unless `--no-header` is set.
+- `dsv` formats delimiter-separated values using `--delimiter-for-dsv` (default
+  `|`, supporting escapes like `\t` and `\x01`) with RFC 4180 double-quote
+  escaping when a cell contains the delimiter, quotes, or newlines.
+- `--max-width auto` caps total interactive table/vertical width to the
+  terminal width via `term.GetSize` (or pass a positive integer `N` to cap to
+  `N` display cells). Each table column keeps at least one cell of content, so
+  values smaller than `1 + 4*columns` cannot be honored with the ASCII border
+  style (and vertical `name: value` lines have a minimum of 4 cells).
 - Table/vertical/TSV escape control characters visibly (`\n`, `\t`, `\r`, `\\`).
   Column widths use terminal display width, so CJK and emoji align correctly.
   Ambiguous-width characters count as one cell so layout is locale-independent.
@@ -307,6 +335,9 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 
 Prompt: `hive (database)> `; continuation lines use `      -> `.
 History defaults to `~/.hive-go_history` (use `--no-history` to disable).
+Tab auto-completion covers Hive SQL keywords, `!` meta commands, `!set`
+keys/values, saved `@alias` connections, and lazily cached database/table names
+(refreshed automatically on `USE <db>` or on demand via `!rehash`).
 SQL input is syntax-highlighted using the Hive 3.1/4.0 keyword set. Coloring is
 enabled automatically on a terminal (disable with `--color=never` or
 `NO_COLOR=1`); meta commands (`!...`) are highlighted too. Highlighting never
@@ -315,17 +346,25 @@ affects batch output, the history file, or the SQL sent to the server.
 Meta commands:
 
 ```
-!schemas              SHOW DATABASES
-!tables [pattern]     SHOW TABLES [LIKE 'pattern']
-!columns <table>      DESCRIBE <table> (alias: !describe)
-!outputformat FMT     table, vertical, csv, tsv, json or jsonl
-!delimiter STR        set the statement delimiter (default ;)
-!run <file>           execute a script (alias: !source)
-!history              show command history
-!record [file|off]    record result output to a file
-!dbinfo               show server, protocol and authentication details
-!set                  show settings
+!schemas                         SHOW DATABASES
+!tables [pattern]                SHOW TABLES [LIKE 'pattern']
+!describe [extended|formatted] T DESCRIBE [EXTENDED|FORMATTED] T (alias: !columns)
+!rehash                          refresh tab-completion database/table cache
+!connect <url|@alias> [u] [p]    connect to another HiveServer2 endpoint
+!reconnect                       reconnect the current HiveServer2 session
+!sh <command>                    run a local shell command
+!outputformat FMT                table, vertical, csv, tsv, dsv, json or jsonl
+!delimiter STR                   set the statement delimiter (default ;)
+!run <file>                      execute a script (alias: !source)
+!history                         show command history
+!record [file|off]               record result output to a file
+!script [file|off]               record executed SQL statements to a file
+!reset                           clear the current multi-line SQL buffer
+!dbinfo                          show server, protocol and authentication details
+!set                             show settings
 !set outputformat csv
+!set delimiterfordsv |
+!set maxwidth auto|0|N
 !set fetchsize 500
 !set verbose on|off
 !set timing on|off
@@ -440,8 +479,7 @@ The IDL is `internal/tcliservice/TCLIService.thrift` (Apache Hive 4.0.0).
   entry, so the CLI displays those names rather than `ARRAY<STRING>`.
 - Table and vertical output buffer the full result set unless `--stream` is
   used; CSV, TSV, JSON and JSONL stream.
-- No SQL parser or tab autocomplete; statements are sent to the server as
-  written.
+- No SQL parser; statements are sent to the server as written.
 - No Kerberos means this cannot connect to most Kerberized production clusters.
 
 ## Community and contributing

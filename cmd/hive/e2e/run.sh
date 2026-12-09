@@ -425,7 +425,31 @@ url_error_case url_zk \
 url_error_case url_ssl_invalid "hive2://$HOST:$PORT/default;ssl=maybe" "URL ssl"
 url_error_case url_http_invalid "hive2://$HOST:$PORT/default;transportMode=bogus" "unsupported transport mode"
 url_error_case url_principal "hive2://$HOST:$PORT/default;principal=hive/_HOST@EXAMPLE.COM" "Kerberos"
-url_error_case url_multihost "hive2://$HOST,$HOST:$PORT/default" "multiple hosts"
+url_error_case url_multihost_invalid "hive2://$HOST:notaport,$HOST:$PORT/default" "invalid port"
+url_error_case url_sasl_qop "hive2://$HOST:$PORT/default;saslQop=auth-int" "SASL QOP"
+
+# Basic multi-host failover: port 1 fails fast, client falls back to the second host.
+if run_case multihost_failover 0 \
+  "'$BIN' --no-hiverc -u 'hive2://127.0.0.1:1,$HOST:$PORT/default' -n '$USER' --auth '$AUTH' --connect-timeout 3s --output-format csv --no-header -e 'SELECT 1 AS failover_ok'"; then
+  if [ "$(cat "$ARTIFACTS/cases/multihost_failover/stdout")" = "1" ]; then
+    record multihost_failover PASS 0
+  else
+    record multihost_failover FAIL 0
+  fi
+fi
+
+# Proxy user (--proxy-user and ;hive.server2.proxy.user=...).
+cat > "$ARTIFACTS/sql/proxy_user.sql" <<'SQL'
+SELECT '${hiveconf:hive.server2.proxy.user}' AS proxy_user;
+SQL
+if run_case proxy_user 0 \
+  "hive_cmd --proxy-user '$USER' --output-format csv --no-header -f '$ARTIFACTS/sql/proxy_user.sql' && '$BIN' --no-hiverc -u 'hive2://$HOST:$PORT/default;hive.server2.proxy.user=$USER' -n '$USER' --auth '$AUTH' --output-format csv --no-header -f '$ARTIFACTS/sql/proxy_user.sql'"; then
+  if [ "$(cat "$ARTIFACTS/cases/proxy_user/stdout")" = "$(printf '%s\n%s' "$USER" "$USER")" ]; then
+    record proxy_user PASS 0
+  else
+    record proxy_user FAIL 0
+  fi
+fi
 
 # TLS and HTTP transport options are valid configuration and must fail at the
 # transport/connection layer (exit 1) against a plain binary server, not as
@@ -658,6 +682,195 @@ if run_case hive_site_transport_all 0 \
     record hive_site_transport_all PASS 0
   else
     record hive_site_transport_all FAIL 0
+  fi
+fi
+
+# hive-site.xml bind.host fallback and sasl.qop fail-fast validation.
+mkdir -p "$ARTIFACTS/empty-home" "$ARTIFACTS/hive-site-bind" "$ARTIFACTS/hive-site-qop"
+cat > "$ARTIFACTS/hive-site-bind/hive-site.xml" <<EOF
+<?xml version="1.0"?>
+<configuration>
+  <property><name>hive.server2.thrift.bind.host</name><value>$HOST</value></property>
+  <property><name>hive.server2.thrift.port</name><value>$PORT</value></property>
+  <property><name>hive.server2.authentication</name><value>$AUTH</value></property>
+</configuration>
+EOF
+if run_case hive_site_bind_host 0 \
+  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/hive-site-bind' '$BIN' --no-hiverc -n '$USER' --output-format csv --no-header -e 'SELECT 1 AS bind_host_ok'"; then
+  if [ "$(cat "$ARTIFACTS/cases/hive_site_bind_host/stdout")" = "1" ]; then
+    record hive_site_bind_host PASS 0
+  else
+    record hive_site_bind_host FAIL 0
+  fi
+fi
+
+cat > "$ARTIFACTS/hive-site-qop/hive-site.xml" <<EOF
+<?xml version="1.0"?>
+<configuration>
+  <property><name>hive.server2.thrift.port</name><value>$PORT</value></property>
+  <property><name>hive.server2.authentication</name><value>NONE</value></property>
+  <property><name>hive.server2.thrift.sasl.qop</name><value>auth-conf</value></property>
+</configuration>
+EOF
+if run_case hive_site_sasl_qop 2 \
+  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_TRANSPORT= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/hive-site-qop' '$BIN' --no-hiverc --host '$HOST' -n '$USER' -e 'SELECT 1'"; then
+  if grep -q 'SASL QOP' "$ARTIFACTS/cases/hive_site_sasl_qop/stderr"; then
+    record hive_site_sasl_qop PASS 2
+  else
+    record hive_site_sasl_qop FAIL 2
+  fi
+fi
+
+# beeline-hs2-connection.xml defaults and beeline-site.xml named aliases (-c / !connect @alias).
+mkdir -p "$ARTIFACTS/beeline-conf"
+cat > "$ARTIFACTS/beeline-conf/beeline-hs2-connection.xml" <<EOF
+<?xml version="1.0"?>
+<configuration>
+  <property><name>beeline.hs2.connection.hosts</name><value>$HOST:$PORT</value></property>
+  <property><name>beeline.hs2.connection.auth</name><value>$AUTH</value></property>
+  <property><name>beeline.hs2.connection.user</name><value>$USER</value></property>
+  <property><name>beeline.hs2.connection.hivevar</name><value>from_xml=ok</value></property>
+</configuration>
+EOF
+cat > "$ARTIFACTS/beeline-conf/beeline-site.xml" <<EOF
+<?xml version="1.0"?>
+<configuration>
+  <property><name>beeline.hs2.jdbc.url.e2ealias</name><value>jdbc:hive2://$HOST:$PORT/default;auth=$AUTH</value></property>
+</configuration>
+EOF
+cat > "$ARTIFACTS/sql/beeline_xml.sql" <<'SQL'
+SELECT '${hivevar:from_xml}' AS from_xml;
+SQL
+if run_case beeline_connection_xml 0 \
+  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_USER= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/beeline-conf' '$BIN' --no-hiverc --output-format csv --no-header -f '$ARTIFACTS/sql/beeline_xml.sql'"; then
+  if [ "$(cat "$ARTIFACTS/cases/beeline_connection_xml/stdout")" = "ok" ]; then
+    record beeline_connection_xml PASS 0
+  else
+    record beeline_connection_xml FAIL 0
+  fi
+fi
+if run_case beeline_alias 0 \
+  "HIVE_HOST= HIVE_PORT= HIVE_AUTH= HIVE_SERVER2_URL= HIVE_URL= HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/beeline-conf' '$BIN' --no-hiverc -c e2ealias -n '$USER' --output-format csv --no-header -e 'SELECT 1 AS alias_ok'"; then
+  if [ "$(cat "$ARTIFACTS/cases/beeline_alias/stdout")" = "1" ]; then
+    record beeline_alias PASS 0
+  else
+    record beeline_alias FAIL 0
+  fi
+fi
+if run_case beeline_alias_unknown 2 \
+  "HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/beeline-conf' '$BIN' --no-hiverc -c no_such_alias -e 'SELECT 1'"; then
+  if grep -q 'unknown connection alias' "$ARTIFACTS/cases/beeline_alias_unknown/stderr"; then
+    record beeline_alias_unknown PASS 2
+  else
+    record beeline_alias_unknown FAIL 2
+  fi
+fi
+
+# DSV output format (default '|' delimiter, quoting, and '\x01' escape).
+if run_case dsv_output 0 \
+  "hive_cmd --output-format dsv -e \"SELECT 1 AS x, 'a|b' AS s, true AS b, NULL AS n\" && hive_cmd --output-format dsv --delimiter-for-dsv '\\x01' --no-header -e \"SELECT 'foo' AS a, 'bar' AS b\""; then
+  expected_dsv=$(printf 'x|s|b|n\n1|"a|b"|true|NULL\nfoo\001bar\n')
+  actual_dsv=$(cat "$ARTIFACTS/cases/dsv_output/stdout")
+  if [ "$actual_dsv" = "$expected_dsv" ]; then
+    record dsv_output PASS 0
+  else
+    printf 'unexpected dsv_output stdout\n' >> "$ARTIFACTS/cases/dsv_output/failure"
+    record dsv_output FAIL 0
+  fi
+fi
+
+# -o / --output-file writes query results to a file while keeping stdout empty.
+if run_case output_file 0 \
+  "hive_cmd --output-format csv --no-header -o '$ARTIFACTS/out_file.csv' -e \"SELECT 1 AS a, 'ok' AS b\""; then
+  if [ ! -s "$ARTIFACTS/cases/output_file/stdout" ] &&
+     [ "$(cat "$ARTIFACTS/out_file.csv")" = "1,ok" ]; then
+    record output_file PASS 0
+  else
+    printf 'unexpected output_file stdout or file contents\n' >> "$ARTIFACTS/cases/output_file/failure"
+    record output_file FAIL 0
+  fi
+fi
+
+# HIVE_OUTPUT_FORMAT env var and hive.cli.print.header awareness (startup + dynamic SET).
+if run_case env_format_and_header 0 \
+  "HIVE_OUTPUT_FORMAT=csv hive_cmd -S -e \"SELECT 1 AS a, 'hi' AS b\" && HIVE_OUTPUT_FORMAT=csv hive_cmd -S --output-format csv --hiveconf hive.cli.print.header=false -e 'SELECT 10 AS a; SET hive.cli.print.header=true; SELECT 20 AS b; SET hive.cli.print.header=false; SELECT 30 AS c;' && hive_cmd -S --output-format csv --no-header -e 'SELECT 40 AS d; SET hive.cli.print.header=true; SELECT 50 AS e;'"; then
+  if [ "$(cat "$ARTIFACTS/cases/env_format_and_header/stdout")" = "$(printf 'a,b\n1,hi\n10\nb\n20\n30\n40\n50')" ]; then
+    record env_format_and_header PASS 0
+  else
+    printf 'unexpected env_format_and_header output\n' >> "$ARTIFACTS/cases/env_format_and_header/failure"
+    record env_format_and_header FAIL 0
+  fi
+fi
+
+# --max-width caps total rendered table width.
+if run_case max_width 0 \
+  "hive_cmd --max-width 25 -e \"SELECT 1 AS id, 'abcdefghijklmnopqrstuvwxyz0123456789' AS long_col\""; then
+  mwdir="$ARTIFACTS/cases/max_width"
+  max_len=$(
+    for loc in C.UTF-8 en_US.UTF-8 "${LANG:-}"; do
+      [ -n "$loc" ] || continue
+      LC_ALL="$loc"
+      _probe='…'
+      if [ "${#_probe}" -eq 1 ]; then
+        break
+      fi
+    done
+    max=0
+    while IFS= read -r line; do
+      n=${#line}
+      [ "$n" -gt "$max" ] && max=$n
+    done < "$mwdir/stdout"
+    printf '%d' "$max"
+  )
+  if [ "$max_len" -gt 0 ] && [ "$max_len" -le 25 ] && grep -q '…' "$mwdir/stdout"; then
+    record max_width PASS 0
+  else
+    printf 'max_width exceeded: max_len=%s\n' "$max_len" >> "$mwdir/failure"
+    record max_width FAIL 0
+  fi
+fi
+
+# Tier 2 meta commands: !describe formatted/extended, !sh, !rehash, !script, !reset, !reconnect, !connect.
+cat > "$ARTIFACTS/sql/meta_tier2.in" <<EOF
+!describe formatted e2e_types
+!describe extended e2e_types
+!sh echo hello_from_sh
+!rehash
+!script $ARTIFACTS/recorded.sql
+SELECT 11 AS recorded_one;
+!script off
+SELECT 22 AS unrecorded_two;
+SELECT
+!reset
+SELECT 33 AS after_reset;
+!reconnect
+SELECT 44 AS after_reconnect;
+!connect hive2://$HOST:$PORT/$DB;auth=$AUTH $USER
+SELECT 55 AS after_connect;
+!connect @e2ealias $USER
+SELECT 66 AS after_alias_connect;
+!quit
+EOF
+if run_case meta_tier2 0 \
+  "HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/beeline-conf' cat '$ARTIFACTS/sql/meta_tier2.in' | HOME='$ARTIFACTS/empty-home' HIVE_CONF_DIR='$ARTIFACTS/beeline-conf' hive_cmd -d '$DB'"; then
+  m2dir="$ARTIFACTS/cases/meta_tier2"
+  if grep -q 'Detailed Table Information' "$m2dir/stdout" &&
+     grep -q 'hello_from_sh' "$m2dir/stdout" &&
+     grep -q 'recorded_one' "$m2dir/stdout" &&
+     grep -q 'unrecorded_two' "$m2dir/stdout" &&
+     grep -q 'after_reset' "$m2dir/stdout" &&
+     grep -q 'after_reconnect' "$m2dir/stdout" &&
+     grep -q 'after_connect' "$m2dir/stdout" &&
+     grep -q 'after_alias_connect' "$m2dir/stdout" &&
+     grep -q 'Rehashed:' "$m2dir/stderr" &&
+     grep -q 'Reconnected to' "$m2dir/stderr" &&
+     grep -q 'Connected to' "$m2dir/stderr" &&
+     grep -q 'SELECT 11 AS recorded_one;' "$ARTIFACTS/recorded.sql" &&
+     ! grep -q 'unrecorded_two' "$ARTIFACTS/recorded.sql"; then
+    record meta_tier2 PASS 0
+  else
+    printf 'unexpected meta_tier2 output/stderr/script\n' >> "$m2dir/failure"
+    record meta_tier2 FAIL 0
   fi
 fi
 

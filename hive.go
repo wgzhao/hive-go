@@ -7,8 +7,10 @@ package hive
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"os/user"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,8 +56,12 @@ type ProgressUpdate struct {
 
 // Config describes a HiveServer2 connection and client defaults.
 type Config struct {
-	Host     string
-	Port     int
+	Host string
+	Port int
+	// Hosts is an optional ordered list of "host" or "host:port" endpoints for
+	// basic multi-host failover without ZooKeeper. When set, Connect tries each
+	// host in order and updates Host/Port to the endpoint that succeeds.
+	Hosts    []string
 	Database string
 	Auth     AuthMode
 	// Transport is "binary" (default) or "http".
@@ -69,6 +75,9 @@ type Config struct {
 	SSLInsecure bool
 	Username    string
 	Password    string
+	// ProxyUser sets hive.server2.proxy.user in TOpenSessionReq.Configuration
+	// for HiveServer2 doAs impersonation.
+	ProxyUser string
 
 	FetchSize int
 
@@ -103,10 +112,6 @@ type Config struct {
 }
 
 func (c *Config) normalize() error {
-	if c.Host == "" {
-		c.Host = "localhost"
-	}
-
 	c.Transport = TransportMode(strings.ToLower(strings.TrimSpace(string(c.Transport))))
 	if c.Transport == "" {
 		c.Transport = TransportBinary
@@ -134,6 +139,18 @@ func (c *Config) normalize() error {
 	}
 	if c.Port < 0 || c.Port > 65535 {
 		return fmt.Errorf("invalid port %d", c.Port)
+	}
+
+	if len(c.Hosts) > 0 {
+		eps, err := parseEndpoints(c.Hosts, c.Port)
+		if err != nil {
+			return err
+		}
+		if c.Host == "" {
+			c.Host = eps[0].host
+		}
+	} else if c.Host == "" {
+		c.Host = "localhost"
 	}
 
 	c.Auth = AuthMode(strings.ToLower(string(c.Auth)))
@@ -191,6 +208,92 @@ func defaultUsername() string {
 		return u
 	}
 	return "hive"
+}
+
+type endpoint struct {
+	host string
+	port int
+}
+
+func (c *Config) endpoints() []endpoint {
+	if len(c.Hosts) == 0 {
+		return []endpoint{{host: c.Host, port: c.Port}}
+	}
+	eps, err := parseEndpoints(c.Hosts, c.Port)
+	if err != nil || len(eps) == 0 {
+		return []endpoint{{host: c.Host, port: c.Port}}
+	}
+	return eps
+}
+
+func parseEndpoints(entries []string, defaultPort int) ([]endpoint, error) {
+	eps := make([]endpoint, 0, len(entries))
+	for _, raw := range entries {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			return nil, fmt.Errorf("empty host entry in Hosts")
+		}
+		ep, err := parseEndpoint(entry, defaultPort)
+		if err != nil {
+			return nil, err
+		}
+		eps = append(eps, ep)
+	}
+	if len(eps) == 0 {
+		return nil, fmt.Errorf("empty host list")
+	}
+	return eps, nil
+}
+
+func parseEndpoint(entry string, defaultPort int) (endpoint, error) {
+	if strings.HasPrefix(entry, "[") {
+		if host, portStr, err := net.SplitHostPort(entry); err == nil {
+			port, err := parsePortNumber(portStr)
+			if err != nil {
+				return endpoint{}, err
+			}
+			if host == "" {
+				return endpoint{}, fmt.Errorf("empty host in %q", entry)
+			}
+			return endpoint{host: host, port: port}, nil
+		}
+		if strings.HasSuffix(entry, "]") {
+			host := entry[1 : len(entry)-1]
+			if host == "" {
+				return endpoint{}, fmt.Errorf("empty host in %q", entry)
+			}
+			return endpoint{host: host, port: defaultPort}, nil
+		}
+		return endpoint{}, fmt.Errorf("invalid host %q", entry)
+	}
+
+	if strings.Count(entry, ":") == 1 {
+		host, portStr, err := net.SplitHostPort(entry)
+		if err != nil {
+			return endpoint{}, fmt.Errorf("invalid host %q: %w", entry, err)
+		}
+		if host == "" {
+			return endpoint{}, fmt.Errorf("empty host in %q", entry)
+		}
+		port, err := parsePortNumber(portStr)
+		if err != nil {
+			return endpoint{}, err
+		}
+		return endpoint{host: host, port: port}, nil
+	}
+	if strings.Contains(entry, ":") {
+		// Bare IPv6 address without brackets.
+		return endpoint{host: entry, port: defaultPort}, nil
+	}
+	return endpoint{host: entry, port: defaultPort}, nil
+}
+
+func parsePortNumber(s string) (int, error) {
+	port, err := strconv.Atoi(s)
+	if err != nil || port <= 0 || port > 65535 {
+		return 0, fmt.Errorf("invalid port %q", s)
+	}
+	return port, nil
 }
 
 // Column describes one column in a result set.

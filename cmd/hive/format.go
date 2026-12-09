@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/mattn/go-runewidth"
 	hive "github.com/wgzhao/hive-go"
+	"golang.org/x/term"
 )
 
 type resultWriter interface {
@@ -24,11 +26,22 @@ type resultWriter interface {
 func newResultWriter(opts *resolvedOptions, out io.Writer) resultWriter {
 	switch opts.format {
 	case "vertical":
-		return &verticalWriter{out: out, opts: opts, nameWidth: 1}
+		return &verticalWriter{
+			out:           out,
+			opts:          opts,
+			nameWidth:     1,
+			maxTotalWidth: effectiveMaxWidth(opts, out),
+		}
 	case "csv":
 		return &csvResultWriter{csv: csv.NewWriter(out), opts: opts}
 	case "tsv":
 		return &tsvWriter{out: bufio.NewWriter(out), opts: opts}
+	case "dsv":
+		delim := opts.delimiterForDSV
+		if delim == "" {
+			delim = "|"
+		}
+		return &dsvWriter{out: bufio.NewWriter(out), opts: opts, delimiter: delim}
 	case "json":
 		return &jsonWriter{out: out, binaryFormat: opts.binaryFormat}
 	case "jsonl":
@@ -38,11 +51,34 @@ func newResultWriter(opts *resolvedOptions, out io.Writer) resultWriter {
 	}
 }
 
+func effectiveMaxWidth(opts *resolvedOptions, out io.Writer) int {
+	if opts.maxWidth > 0 {
+		return opts.maxWidth
+	}
+	if !opts.autoWidth {
+		return 0
+	}
+	var f *os.File
+	if file, ok := out.(*os.File); ok {
+		f = file
+	} else if opts.outputFile == "" {
+		f = os.Stdout
+	}
+	if f == nil || !isTerminal(f) {
+		return 0
+	}
+	if width, _, err := term.GetSize(int(f.Fd())); err == nil && width > 0 {
+		return width
+	}
+	return 0
+}
+
 type tableWriter struct {
-	out     io.Writer
-	opts    *resolvedOptions
-	columns []hive.Column
-	rows    [][]string
+	out           io.Writer
+	opts          *resolvedOptions
+	columns       []hive.Column
+	rows          [][]string
+	maxTotalWidth int
 
 	stream  bool
 	started bool
@@ -57,9 +93,10 @@ const tableStreamBuffer = 1000
 
 func newTableWriter(opts *resolvedOptions, out io.Writer) *tableWriter {
 	return &tableWriter{
-		out:    out,
-		opts:   opts,
-		stream: opts.stream,
+		out:           out,
+		opts:          opts,
+		maxTotalWidth: effectiveMaxWidth(opts, out),
+		stream:        opts.stream,
 	}
 }
 
@@ -134,7 +171,78 @@ func (w *tableWriter) measure() []int {
 			}
 		}
 	}
+	if w.maxTotalWidth > 0 {
+		fitColumnWidths(widths, w.maxTotalWidth)
+	}
 	return widths
+}
+
+// fitColumnWidths shrinks column widths so the rendered table (including
+// borders and single-space cell padding: 1 + 3*len(widths) + sum(widths))
+// fits within maxTotal display cells. Narrow columns stay intact while wider
+// columns are capped fairly.
+func fitColumnWidths(widths []int, maxTotal int) {
+	if len(widths) == 0 || maxTotal <= 0 {
+		return
+	}
+	overhead := 1 + 3*len(widths)
+	total := overhead
+	for _, w := range widths {
+		total += w
+	}
+	if total <= maxTotal {
+		return
+	}
+	budget := maxTotal - overhead
+	if budget <= len(widths) {
+		for i := range widths {
+			widths[i] = 1
+		}
+		return
+	}
+
+	orig := append([]int(nil), widths...)
+	lo, hi := 1, 0
+	for _, w := range orig {
+		if w > hi {
+			hi = w
+		}
+	}
+	for lo < hi {
+		mid := lo + (hi-lo+1)/2
+		sum := 0
+		for _, w := range orig {
+			if w > mid {
+				sum += mid
+			} else {
+				sum += w
+			}
+		}
+		if sum <= budget {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	capWidth := lo
+
+	used := 0
+	for i, w := range orig {
+		if w > capWidth {
+			widths[i] = capWidth
+		}
+		used += widths[i]
+	}
+	rem := budget - used
+	for i := range widths {
+		if rem <= 0 {
+			break
+		}
+		if orig[i] > widths[i] {
+			widths[i]++
+			rem--
+		}
+	}
 }
 
 func (w *tableWriter) writeRow(cells []string) error {
@@ -150,7 +258,7 @@ func (w *tableWriter) writeRow(cells []string) error {
 }
 
 func (w *tableWriter) needsWiden(cells []string) bool {
-	if w.opts.maxColumnWidth > 0 {
+	if w.opts.maxColumnWidth > 0 || w.maxTotalWidth > 0 {
 		// Widths are capped on purpose; wider cells are truncated.
 		return false
 	}
@@ -280,11 +388,12 @@ func truncateDisplay(s string, width int) string {
 }
 
 type verticalWriter struct {
-	out       io.Writer
-	opts      *resolvedOptions
-	nameWidth int
-	row       int
-	columns   []hive.Column
+	out           io.Writer
+	opts          *resolvedOptions
+	nameWidth     int
+	maxTotalWidth int
+	row           int
+	columns       []hive.Column
 }
 
 func (w *verticalWriter) WriteHeader(columns []hive.Column) error {
@@ -310,10 +419,24 @@ func (w *verticalWriter) WriteRow(row hive.Row) error {
 			col = w.columns[i]
 		}
 		text := escapeText(formatCell(col, value, w.opts))
-		if w.opts.maxColumnWidth > 0 {
-			text = truncateDisplay(text, w.opts.maxColumnWidth)
+		nameWidth := w.nameWidth
+		cellCap := w.opts.maxColumnWidth
+		if w.maxTotalWidth > 0 {
+			if nameWidth+3 > w.maxTotalWidth {
+				nameWidth = max(1, (w.maxTotalWidth-2)/2)
+			}
+			avail := max(1, w.maxTotalWidth-nameWidth-2)
+			if cellCap == 0 || avail < cellCap {
+				cellCap = avail
+			}
+			if displayWidth(name) > nameWidth {
+				name = truncateDisplay(name, nameWidth)
+			}
 		}
-		padding := strings.Repeat(" ", max(0, w.nameWidth-displayWidth(name)))
+		if cellCap > 0 {
+			text = truncateDisplay(text, cellCap)
+		}
+		padding := strings.Repeat(" ", max(0, nameWidth-displayWidth(name)))
 		if _, err := fmt.Fprintf(w.out, "%s%s: %s\n", padding, name, text); err != nil {
 			return err
 		}
@@ -391,6 +514,50 @@ func (w *tsvWriter) WriteRow(row hive.Row) error {
 }
 
 func (w *tsvWriter) Close() error { return w.out.Flush() }
+
+type dsvWriter struct {
+	out       *bufio.Writer
+	opts      *resolvedOptions
+	delimiter string
+	columns   []hive.Column
+}
+
+func (w *dsvWriter) WriteHeader(columns []hive.Column) error {
+	w.columns = columns
+	if w.opts.noHeader {
+		return nil
+	}
+	cells := make([]string, len(columns))
+	for i, col := range columns {
+		cells[i] = quoteDSVField(col.Name, w.delimiter)
+	}
+	_, err := w.out.WriteString(strings.Join(cells, w.delimiter) + "\n")
+	return err
+}
+
+func (w *dsvWriter) WriteRow(row hive.Row) error {
+	cells := make([]string, len(row))
+	for i, value := range row {
+		col := hive.Column{}
+		if i < len(w.columns) {
+			col = w.columns[i]
+		}
+		cells[i] = quoteDSVField(formatCell(col, value, w.opts), w.delimiter)
+	}
+	_, err := w.out.WriteString(strings.Join(cells, w.delimiter) + "\n")
+	return err
+}
+
+func (w *dsvWriter) Close() error { return w.out.Flush() }
+
+// quoteDSVField quotes fields containing the delimiter, double-quotes, or
+// newlines using standard RFC 4180 double-quote escaping.
+func quoteDSVField(s, delimiter string) string {
+	if !strings.Contains(s, delimiter) && !strings.ContainsAny(s, "\"\r\n") {
+		return s
+	}
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
 
 type jsonWriter struct {
 	out          io.Writer

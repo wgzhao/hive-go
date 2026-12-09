@@ -35,8 +35,10 @@ func versionString() string {
 
 type cliOptions struct {
 	url         string
+	connection  string
 	username    string
 	password    string
+	proxyUser   string
 	auth        string
 	transport   string
 	httpPath    string
@@ -60,26 +62,31 @@ type cliOptions struct {
 
 	passwordFile string
 
-	fetchSize      int
-	format         string
-	nullString     string
-	nullStringSeen bool
-	nullEmpty      bool
-	noHeader       bool
-	verbose        bool
-	timing         bool
-	silent         bool
-	showLogs       bool
-	showLogsSet    bool
-	progress       string
-	force          bool
-	delimiter      string
-	stream         bool
-	maxColumnWidth int
-	binaryFormat   string
-	connectTimeout time.Duration
-	socketTimeout  time.Duration
-	queryTimeout   int
+	fetchSize          int
+	format             string
+	formatSet          bool
+	delimiterForDSV    string
+	delimiterForDSVSet bool
+	outputFile         string
+	nullString         string
+	nullStringSeen     bool
+	nullEmpty          bool
+	noHeader           bool
+	verbose            bool
+	timing             bool
+	silent             bool
+	showLogs           bool
+	showLogsSet        bool
+	progress           string
+	force              bool
+	delimiter          string
+	stream             bool
+	maxColumnWidth     int
+	maxWidth           string
+	binaryFormat       string
+	connectTimeout     time.Duration
+	socketTimeout      time.Duration
+	queryTimeout       int
 
 	historyFile string
 	noHistory   bool
@@ -119,20 +126,43 @@ func runCLI(args []string) int {
 		return 2
 	}
 
+	var outFile *os.File
+	var baseOut io.Writer = os.Stdout
+	if resolved.outputFile != "" && resolved.outputFile != "-" {
+		f, err := os.Create(resolved.outputFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: open output file %s: %v\n", resolved.outputFile, err)
+			return 1
+		}
+		outFile = f
+		baseOut = f
+	}
+
 	client, err := hive.Connect(context.Background(), resolved.cfg)
 	if err != nil {
+		if outFile != nil {
+			_ = outFile.Close()
+		}
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return 1
 	}
-	defer client.Close()
 
 	if resolved.verbose {
+		active := client.Config()
 		fmt.Fprintf(os.Stderr, "Connected to %s:%d, database %s, transport %s, ssl %v, protocol %s\n",
-			resolved.cfg.Host, resolved.cfg.Port, displayDatabase(resolved.cfg.Database),
-			resolved.cfg.Transport, resolved.cfg.SSL, client.Protocol())
+			active.Host, active.Port, displayDatabase(active.Database),
+			active.Transport, active.SSL, client.Protocol())
 	}
 
-	state := newReplState(client, resolved)
+	state := newReplState(client, resolved, baseOut)
+	defer func() {
+		state.close()
+		if outFile != nil {
+			if err := outFile.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: close output file %s: %v\n", resolved.outputFile, err)
+			}
+		}
+	}()
 
 	initFiles := resolved.initFiles
 	if len(initFiles) == 0 && !resolved.noHiveRC {
@@ -235,17 +265,20 @@ func reportRunError(err error) int {
 
 func parseArgs(args []string) (*cliOptions, error) {
 	o := &cliOptions{
-		format:         "table",
-		nullString:     "NULL",
-		connectTimeout: 10 * time.Second,
+		format:          "table",
+		delimiterForDSV: "|",
+		nullString:      "NULL",
+		connectTimeout:  10 * time.Second,
 	}
 
 	set := getopt.New()
 	set.SetProgram("hive")
 
 	url := set.StringLong("url", 'u', "", "hive2 URL")
+	connection := set.StringLong("connection", 'c', "", "saved connection alias from beeline-site.xml")
 	username := set.StringLong("username", 'n', "", "username")
 	password := set.StringLong("password", 'p', "", "password")
+	proxyUser := set.StringLong("proxy-user", 0, "", "HiveServer2 proxy user (hive.server2.proxy.user)")
 	passwordFile := set.StringLong("password-file", 'w', "", "password file")
 	auth := set.StringLong("auth", 0, "", "auth mode")
 	transportMode := set.StringLong("transport", 0, "", "transport mode: binary or http")
@@ -270,6 +303,8 @@ func parseArgs(args []string) (*cliOptions, error) {
 	set.VarLong(&hivevar, "define", 0, "alias for --hivevar")
 	fetchSize := set.IntLong("fetch-size", 0, 0, "fetch size")
 	format := set.StringLong("output-format", 0, "table", "output format")
+	delimiterForDSV := set.StringLong("delimiter-for-dsv", 0, "|", "field delimiter for dsv format")
+	outputFile := set.StringLong("output-file", 'o', "", "write query results to file")
 	nullString := set.StringLong("null-string", 0, "NULL", "NULL text")
 	nullEmpty := set.BoolLong("null-empty", 0, "render NULL as an empty string")
 	noHeader := set.BoolLong("no-header", 0, "omit header")
@@ -282,6 +317,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	delimiter := set.StringLong("delimiter", 0, ";", "statement delimiter")
 	stream := set.BoolLong("stream", 0, "stream table output")
 	maxColumnWidth := set.IntLong("max-column-width", 0, 0, "maximum column width")
+	maxWidth := set.StringLong("max-width", 0, "", "cap total table width (auto or N)")
 	binaryFormat := set.StringLong("binary-format", 0, "base64", "binary display: text, base64 or hex")
 	connectTimeout := set.DurationLong("connect-timeout", 0, 10*time.Second, "connect timeout")
 	socketTimeout := set.DurationLong("socket-timeout", 0, 0, "socket timeout")
@@ -300,8 +336,10 @@ func parseArgs(args []string) (*cliOptions, error) {
 	}
 
 	o.url = *url
+	o.connection = *connection
 	o.username = *username
 	o.password = *password
+	o.proxyUser = *proxyUser
 	o.passwordFile = *passwordFile
 	o.auth = *auth
 	o.transport = *transportMode
@@ -322,6 +360,10 @@ func parseArgs(args []string) (*cliOptions, error) {
 	o.hivevar = []string(hivevar)
 	o.fetchSize = *fetchSize
 	o.format = *format
+	o.formatSet = set.IsSet("output-format")
+	o.delimiterForDSV = *delimiterForDSV
+	o.delimiterForDSVSet = set.IsSet("delimiter-for-dsv")
+	o.outputFile = *outputFile
 	o.nullString = *nullString
 	o.nullStringSeen = set.IsSet("null-string")
 	o.nullEmpty = *nullEmpty
@@ -336,6 +378,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	o.delimiter = *delimiter
 	o.stream = *stream
 	o.maxColumnWidth = *maxColumnWidth
+	o.maxWidth = *maxWidth
 	o.binaryFormat = *binaryFormat
 	o.connectTimeout = *connectTimeout
 	o.socketTimeout = *socketTimeout
