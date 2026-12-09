@@ -125,7 +125,7 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 			format = v
 		}
 	}
-	format = strings.ToLower(strings.TrimSpace(format))
+	format = normalizeOutputFormat(format)
 	if format == "" {
 		format = "table"
 	}
@@ -206,7 +206,7 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		vars:            newVariables(),
 	}
 	if !isValidOutputFormat(res.format) {
-		return nil, fmt.Errorf("unsupported output format %q (use table, vertical, csv, tsv, dsv, json or jsonl)", format)
+		return nil, fmt.Errorf("unsupported output format %q (use table, vertical, markdown, csv, tsv, dsv, json or jsonl)", format)
 	}
 
 	cfg := hive.Config{
@@ -1020,9 +1020,17 @@ func validateSaslQop(qop string) error {
 	}
 }
 
+func normalizeOutputFormat(format string) string {
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "md" {
+		return "markdown"
+	}
+	return f
+}
+
 func isValidOutputFormat(format string) bool {
 	switch format {
-	case "table", "vertical", "csv", "tsv", "dsv", "json", "jsonl":
+	case "table", "vertical", "markdown", "csv", "tsv", "dsv", "json", "jsonl":
 		return true
 	default:
 		return false

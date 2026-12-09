@@ -236,6 +236,8 @@ run_golden basic_table \
   "hive_cmd -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_vertical \
   "hive_cmd --output-format vertical -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
+run_golden basic_markdown \
+  "hive_cmd --output-format markdown -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_csv \
   "hive_cmd --output-format csv -e \"SELECT 1 AS x, 'a' AS s, true AS b, NULL AS n\""
 run_golden basic_tsv \
@@ -763,6 +765,51 @@ if run_case beeline_alias_unknown 2 \
     record beeline_alias_unknown PASS 2
   else
     record beeline_alias_unknown FAIL 2
+  fi
+fi
+
+# Markdown output format (GFM escaping, wide chars, md alias, --no-header,
+# --max-column-width, and --max-width).
+cat > "$ARTIFACTS/sql/markdown.sql" <<'SQL'
+SELECT 17 AS id, 'a|b' AS p, 'c\\d' AS bs, 'x\ny' AS nl, '中文😀' AS wide;
+SQL
+cat > "$ARTIFACTS/expected_md.txt" <<'EOF'
+| id  | p    | bs   | nl     | wide   |
+| --: | ---- | ---- | ------ | ------ |
+|  17 | a\|b | c\\d | x<br>y | 中文😀 |
+|   2 | ok  |
+| id  | long… |
+| --: | ----- |
+|   1 | abcd… |
+| id  | long_col   |
+| --: | ---------- |
+|   1 | abcdefghi… |
+EOF
+if run_case markdown_output 0 \
+  "hive_cmd --output-format md -f '$ARTIFACTS/sql/markdown.sql' && hive_cmd --output-format markdown --no-header -e \"SELECT 2 AS id, 'ok' AS s\" && hive_cmd --output-format markdown --max-column-width 5 -e \"SELECT 1 AS id, 'abcdefgh' AS long_col\" && hive_cmd --output-format markdown --max-width 20 -e \"SELECT 1 AS id, 'abcdefghijklmnopqrstuvwxyz' AS long_col\""; then
+  if diff -u "$ARTIFACTS/expected_md.txt" "$ARTIFACTS/cases/markdown_output/stdout" > "$ARTIFACTS/cases/markdown_output/diff"; then
+    rm -f "$ARTIFACTS/cases/markdown_output/diff"
+    record markdown_output PASS 0
+  else
+    printf 'unexpected markdown_output stdout (see diff)\n' >> "$ARTIFACTS/cases/markdown_output/failure"
+    record markdown_output FAIL 0
+  fi
+fi
+
+# Streaming markdown crosses the 1000-row buffer without reblocking or truncating.
+run_case markdown_stream 0 \
+  "hive_cmd --output-format markdown --stream --fetch-size 7 -e \"SELECT explode(array(\$(seq -s, 0 1099))) AS n\""
+if [ "$(cat "$ARTIFACTS/cases/markdown_stream/exit" 2>/dev/null)" = 0 ]; then
+  mdir="$ARTIFACTS/cases/markdown_stream"
+  total=$(wc -l < "$mdir/stdout" | tr -d ' ')
+  headers=$(grep -c '^| n   |$' "$mdir/stdout")
+  seps=$(grep -c '^| --: |$' "$mdir/stdout")
+  last=$(tail -1 "$mdir/stdout" | tr -d ' |')
+  if [ "$total" = 1102 ] && [ "$headers" = 1 ] && [ "$seps" = 1 ] && [ "$last" = 1099 ] && ! grep -q '…' "$mdir/stdout"; then
+    record markdown_stream PASS 0
+  else
+    printf 'markdown stream mismatch: total=%s headers=%s seps=%s last=%s\n' "$total" "$headers" "$seps" "$last" >> "$mdir/failure"
+    record markdown_stream FAIL 0
   fi
 fi
 

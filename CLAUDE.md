@@ -120,11 +120,11 @@ accidental Go version bump.
   error, 130 interrupted.
 - `-e` and `-f` are mutually exclusive. `-f -` reads stdin.
 - Non-TTY stdin is treated as a script; it supports SQL and `!` meta commands.
-- `--output-format`: table, vertical, csv, tsv, dsv, json, jsonl.
-  `--null-string`, `--null-empty` and `--no-header` apply to the tabular
-  formats and CSV/TSV/DSV. `--delimiter-for-dsv` sets the `dsv` field
+- `--output-format`: table, vertical, markdown (alias `md`), csv, tsv, dsv,
+  json, jsonl. `--null-string`, `--null-empty` and `--no-header` apply to the
+  tabular formats and CSV/TSV/DSV. `--delimiter-for-dsv` sets the `dsv` field
   delimiter; `--max-column-width` and `--max-width` apply only to
-  table/vertical; `-o/--output-file` redirects result data.
+  table/vertical/markdown; `-o/--output-file` redirects result data.
   `--binary-format` controls how BINARY values are rendered in every format.
 - `-c/--connection` selects a saved `beeline-site.xml` alias; when unset, defaults
   come from `beeline-hs2-connection.xml` and `beeline-site.xml` (see above).

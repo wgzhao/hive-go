@@ -135,9 +135,12 @@ body:
       options:
         - table (default)
         - vertical
+        - markdown
         - csv
         - tsv
+        - dsv
         - json
+        - jsonl
         - not applicable
     validations:
       required: false
