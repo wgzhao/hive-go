@@ -545,6 +545,13 @@ func (s *replState) handleSet(args []string) error {
 		}
 		s.noHeader = !value
 		return nil
+	case "tableprefix", "table-prefix", "showtableprefix", "show-table-prefix":
+		value, err := parseOnOff(value)
+		if err != nil {
+			return err
+		}
+		s.showTablePrefix = value
+		return nil
 	case "nullstring":
 		s.nullString = value
 		return nil
@@ -583,6 +590,7 @@ func printSettings(s *replState) {
 	fmt.Fprintf(os.Stderr, "logs = %v\n", s.showLogs)
 	fmt.Fprintf(os.Stderr, "progress = %v\n", s.showProgress)
 	fmt.Fprintf(os.Stderr, "header = %v\n", !s.noHeader)
+	fmt.Fprintf(os.Stderr, "tableprefix = %v\n", s.showTablePrefix)
 	fmt.Fprintf(os.Stderr, "nullstring = %s\n", s.nullString)
 	if s.autoWidth {
 		fmt.Fprintln(os.Stderr, "maxwidth = auto")
@@ -625,8 +633,8 @@ func printMetaHelp(w *os.File) {
   !dbinfo                          show server, protocol and authentication details
   !set [key value]                 show or change outputformat, delimiterfordsv,
                                    maxwidth, fetchsize, verbose, timing, logs,
-                                   progress, header, nullstring, delimiter and
-                                   binaryformat
+                                   progress, header, tableprefix, nullstring,
+                                   delimiter and binaryformat
   !fetchsize N                     rows per fetch
   !verbose on|off
   !timing on|off

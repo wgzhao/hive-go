@@ -72,6 +72,7 @@ type cliOptions struct {
 	nullStringSeen     bool
 	nullEmpty          bool
 	noHeader           bool
+	showTablePrefix    bool
 	verbose            bool
 	timing             bool
 	silent             bool
@@ -308,6 +309,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	nullString := set.StringLong("null-string", 0, "NULL", "NULL text")
 	nullEmpty := set.BoolLong("null-empty", 0, "render NULL as an empty string")
 	noHeader := set.BoolLong("no-header", 0, "omit header")
+	showTablePrefix := set.BoolLong("show-table-prefix", 0, "keep table.column prefixes in column headers")
 	verbose := set.BoolLong("verbose", 0, "verbose output")
 	timing := set.BoolLong("timing", 0, "print timing")
 	silent := set.BoolLong("silent", 'S', "suppress status")
@@ -368,6 +370,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	o.nullStringSeen = set.IsSet("null-string")
 	o.nullEmpty = *nullEmpty
 	o.noHeader = *noHeader
+	o.showTablePrefix = *showTablePrefix
 	o.verbose = *verbose
 	o.timing = *timing
 	o.silent = *silent

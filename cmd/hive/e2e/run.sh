@@ -849,6 +849,26 @@ if run_case env_format_and_header 0 \
   fi
 fi
 
+# Strip table.column prefixes by default, preserve on collisions, and honor
+# --show-table-prefix / !set tableprefix on|off.
+cat > "$ARTIFACTS/sql/table_prefix.in" <<'SQL'
+!set outputformat csv
+!set tableprefix on
+SELECT * FROM e2e_types WHERE id = 1;
+!set tableprefix off
+SELECT * FROM e2e_types WHERE id = 1;
+SQL
+if run_case table_prefix_headers 0 \
+  "hive_cmd -d '$DB' -S --hiveconf hive.resultset.use.unique.column.names=true --output-format csv -e 'SELECT * FROM e2e_types WHERE id = 1' && hive_cmd -d '$DB' -S --hiveconf hive.resultset.use.unique.column.names=true --output-format jsonl -e 'SELECT * FROM e2e_types WHERE id = 1' && hive_cmd -d '$DB' -S --hiveconf hive.resultset.use.unique.column.names=true --output-format csv -e 'SELECT a.*, b.* FROM e2e_types a JOIN (SELECT id, s AS s2 FROM e2e_types WHERE id = 1) b ON a.id = b.id' && hive_cmd -d '$DB' -S --hiveconf hive.resultset.use.unique.column.names=true --show-table-prefix --output-format csv -e 'SELECT * FROM e2e_types WHERE id = 1' && hive_cmd -d '$DB' -S --hiveconf hive.resultset.use.unique.column.names=true -f '$ARTIFACTS/sql/table_prefix.in'"; then
+  expected_tp=$(printf 'id,s,d\n1,v1,1.1\n{"id": 1, "s": "v1", "d": 1.1}\na.id,s,d,b.id,s2\n1,v1,1.1,1,v1\ne2e_types.id,e2e_types.s,e2e_types.d\n1,v1,1.1\ne2e_types.id,e2e_types.s,e2e_types.d\n1,v1,1.1\nid,s,d\n1,v1,1.1')
+  if [ "$(cat "$ARTIFACTS/cases/table_prefix_headers/stdout")" = "$expected_tp" ]; then
+    record table_prefix_headers PASS 0
+  else
+    printf 'unexpected table_prefix_headers stdout\n' >> "$ARTIFACTS/cases/table_prefix_headers/failure"
+    record table_prefix_headers FAIL 0
+  fi
+fi
+
 # --max-width caps total rendered table width.
 if run_case max_width 0 \
   "hive_cmd --max-width 25 -e \"SELECT 1 AS id, 'abcdefghijklmnopqrstuvwxyz0123456789' AS long_col\""; then

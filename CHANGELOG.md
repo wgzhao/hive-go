@@ -5,6 +5,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Strip leading `table.` prefixes from column names across all CLI output
+  formats by default (while preserving full names whenever stripped column
+  names collide, such as in `JOIN`s). Use `--show-table-prefix` or
+  `!set tableprefix on` to always show raw server column names.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added
