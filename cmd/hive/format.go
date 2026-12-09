@@ -24,6 +24,48 @@ type resultWriter interface {
 	Close() error
 }
 
+// displayColumns returns the columns to render in CLI output. Unless
+// keepTablePrefix is true, a leading "table." qualifier (from HiveServer2's
+// hive.resultset.use.unique.column.names=true) is stripped whenever the
+// resulting column name is unique within the result set (case-insensitively).
+// Columns whose stripped names collide (for example in a JOIN) retain their
+// full server-provided names so headers and JSON keys stay unambiguous.
+func displayColumns(columns []hive.Column, keepTablePrefix bool) []hive.Column {
+	if keepTablePrefix || len(columns) == 0 {
+		return columns
+	}
+	short := make([]string, len(columns))
+	counts := make(map[string]int, len(columns))
+	hasPrefix := false
+	for i, col := range columns {
+		name := stripTablePrefix(col.Name)
+		if name != col.Name {
+			hasPrefix = true
+		}
+		short[i] = name
+		counts[strings.ToLower(name)]++
+	}
+	if !hasPrefix {
+		return columns
+	}
+	out := make([]hive.Column, len(columns))
+	for i, col := range columns {
+		if counts[strings.ToLower(short[i])] == 1 {
+			col.Name = short[i]
+		}
+		out[i] = col
+	}
+	return out
+}
+
+func stripTablePrefix(name string) string {
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 || dot >= len(name)-1 {
+		return name
+	}
+	return name[dot+1:]
+}
+
 func newResultWriter(opts *resolvedOptions, out io.Writer) resultWriter {
 	switch opts.format {
 	case "vertical":

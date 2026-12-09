@@ -30,6 +30,7 @@ type resolvedOptions struct {
 	nullString      string
 	noHeader        bool
 	noHeaderForced  bool
+	showTablePrefix bool
 	verbose         bool
 	timing          bool
 	silent          bool
@@ -188,6 +189,7 @@ func resolveOptions(o *cliOptions) (*resolvedOptions, error) {
 		nullString:      nullString,
 		noHeader:        o.noHeader,
 		noHeaderForced:  o.noHeader,
+		showTablePrefix: o.showTablePrefix,
 		verbose:         o.verbose,
 		timing:          o.timing,
 		silent:          o.silent,

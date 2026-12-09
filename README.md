@@ -293,6 +293,7 @@ hive ... --output-format json
 hive ... --output-format jsonl       # one JSON object per line
 hive ... -o results.csv              # write query results directly to a file
 hive ... --no-header --null-string '<null>'
+hive ... --show-table-prefix         # keep table.column prefixes in headers
 hive ... --null-empty --max-column-width 40
 hive ... --max-width auto            # cap table width to terminal width (or N cells)
 hive ... --stream                    # stream table rows instead of buffering
@@ -304,6 +305,12 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 - `HIVE_OUTPUT_FORMAT` sets the default output format, and
   `hive.cli.print.header` (via `hive-site.xml`, `--hiveconf`, or dynamic `SET`)
   toggles column headers unless `--no-header` is set.
+- Leading `table.` prefixes returned by HiveServer2 (e.g. `table.column` from
+  `SELECT *`) are stripped in all CLI output formats by default; when two
+  columns would collide after stripping (such as `a.id` and `b.id` in a `JOIN`),
+  both keep their full server-provided names. Pass `--show-table-prefix` (or
+  `!set tableprefix on`) to always show the raw server column names. The Go
+  library (`hive.Column.Name`) always preserves the raw server names.
 - `markdown` (alias `md`) renders a GitHub-Flavored Markdown pipe table ready
   to paste into documents, right-aligning numeric columns (`--:`), escaping `|`
   and `\`, and replacing embedded newlines with `<br>`. Inline Markdown and raw
@@ -382,6 +389,7 @@ Meta commands:
 !set logs on|off
 !set progress on|off
 !set header on|off
+!set tableprefix on|off
 !set nullstring <s>
 !set delimiter STR
 !set binaryformat text|base64|hex

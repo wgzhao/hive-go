@@ -61,6 +61,7 @@ var setOptionKeys = []string{
 	"nullstring",
 	"outputformat",
 	"progress",
+	"tableprefix",
 	"timing",
 	"verbose",
 }
@@ -302,7 +303,8 @@ func (c *sqlCompleter) completeMeta(input string) ([][]rune, int) {
 				return matchCandidates(prefix, outputFormatNames, false)
 			case "binaryformat", "binary-format":
 				return matchCandidates(prefix, binaryFormatNames, false)
-			case "verbose", "timing", "logs", "progress", "header":
+			case "verbose", "timing", "logs", "progress", "header",
+				"tableprefix", "table-prefix", "showtableprefix", "show-table-prefix":
 				return matchCandidates(prefix, onOffNames, false)
 			case "maxwidth":
 				return matchCandidates(prefix, []string{"0", "auto"}, false)

@@ -122,8 +122,10 @@ accidental Go version bump.
 - Non-TTY stdin is treated as a script; it supports SQL and `!` meta commands.
 - `--output-format`: table, vertical, markdown (alias `md`), csv, tsv, dsv,
   json, jsonl. `--null-string`, `--null-empty` and `--no-header` apply to the
-  tabular formats and CSV/TSV/DSV. `--delimiter-for-dsv` sets the `dsv` field
-  delimiter; `--max-column-width` and `--max-width` apply only to
+  tabular formats and CSV/TSV/DSV. `--show-table-prefix` (and `!set tableprefix`)
+  controls whether `table.column` prefixes are kept (stripped by default in all
+  formats unless stripped names collide). `--delimiter-for-dsv` sets the `dsv`
+  field delimiter; `--max-column-width` and `--max-width` apply only to
   table/vertical/markdown; `-o/--output-file` redirects result data.
   `--binary-format` controls how BINARY values are rendered in every format.
 - `-c/--connection` selects a saved `beeline-site.xml` alias; when unset, defaults

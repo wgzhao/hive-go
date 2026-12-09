@@ -59,6 +59,7 @@ Output options:
       --null-string STR     text used for NULL (default: NULL)
       --null-empty          render NULL as an empty string
       --no-header           omit the header row for tabular output
+      --show-table-prefix   keep table.column prefixes in column headers
       --max-column-width N  truncate table/vertical/markdown cells to N display
                             cells
       --max-width SPEC      cap total table width to terminal width (auto) or N

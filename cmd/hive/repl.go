@@ -25,6 +25,7 @@ type replState struct {
 	nullString      string
 	noHeader        bool
 	noHeaderForced  bool
+	showTablePrefix bool
 	maxWidth        int
 	autoWidth       bool
 	verbose         bool
@@ -60,6 +61,7 @@ func newReplState(client *hive.Client, opts *resolvedOptions, baseOut io.Writer)
 		nullString:      opts.nullString,
 		noHeader:        opts.noHeader,
 		noHeaderForced:  opts.noHeaderForced,
+		showTablePrefix: opts.showTablePrefix,
 		maxWidth:        opts.maxWidth,
 		autoWidth:       opts.autoWidth,
 		verbose:         opts.verbose,
@@ -196,6 +198,7 @@ func (s *replState) snapshot() *resolvedOptions {
 	opts.delimiterForDSV = s.delimiterForDSV
 	opts.nullString = s.nullString
 	opts.noHeader = s.noHeader
+	opts.showTablePrefix = s.showTablePrefix
 	opts.maxWidth = s.maxWidth
 	opts.autoWidth = s.autoWidth
 	opts.verbose = s.verbose

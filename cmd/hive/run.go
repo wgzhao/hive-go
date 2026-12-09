@@ -161,7 +161,7 @@ func runStatement(ctx context.Context, client *hive.Client, statement string, op
 	defer result.Close()
 
 	rows := 0
-	columns := result.Columns()
+	columns := displayColumns(result.Columns(), opts.showTablePrefix)
 	if len(columns) > 0 {
 		writer := newResultWriter(opts, out)
 		if err := writer.WriteHeader(columns); err != nil {
