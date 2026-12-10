@@ -5,6 +5,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-10
+
+### Added
+
+- `markdown` output format (alias `md`) that renders a GitHub-Flavored Markdown
+  pipe table: numeric columns are right-aligned (`--:`), `|` and `\` are
+  escaped, and embedded newlines become `<br>`. `--no-header` omits the header
+  and separator rows for appending to an existing table, and
+  `--max-column-width`/`--max-width` apply to markdown cells. With `--stream`,
+  the first 1000 rows are buffered and later rows are appended to the same
+  table.
+
 ### Changed
 
 - Strip leading `table.` prefixes from column names across all CLI output
@@ -185,7 +197,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/wgzhao/hive-go/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/wgzhao/hive-go/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/wgzhao/hive-go/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/wgzhao/hive-go/releases/tag/v0.2.0

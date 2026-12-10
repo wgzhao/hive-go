@@ -144,13 +144,12 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 
 ## Status
 
-**v0.4.0 is the current release.** It adds multi-host failover, proxy-user
-impersonation, Beeline configuration and saved-connection compatibility, the
-`dsv` output format, `-o/--output-file`, `--max-width`, and REPL tab
-completion. The client is functional and verified, but the project is
-pre-1.0: CLI flags and the Go API may change, and it has not been hardened for
-every production environment. See the [changelog](CHANGELOG.md) for release
-contents.
+**v0.5.0 is the current release.** It adds the `markdown` output format (alias
+`md`) and strips HiveServer2's `table.` column-name prefixes in CLI output by
+default, with `--show-table-prefix` to keep the raw server names. The client
+is functional and verified, but the project is pre-1.0: CLI flags and the Go
+API may change, and it has not been hardened for every production environment.
+See the [changelog](CHANGELOG.md) for release contents.
 
 Verified end-to-end against a real HiveServer2:
 
