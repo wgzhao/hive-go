@@ -4,10 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "cmd/hive/v*.*.*"
   workflow_dispatch:
 
 jobs:
   build:
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.ref, 'refs/tags/cmd/hive/')
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -74,13 +76,18 @@ jobs:
 
   release:
     needs: build
-    # Only publish a release for tag pushes; workflow_dispatch runs still
+    # Only publish a release for root tag pushes; workflow_dispatch runs still
     # produce downloadable build artifacts.
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/cmd/hive/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -101,3 +108,27 @@ jobs:
             dist/hive-*.tar.gz
             dist/hive-*.zip
             dist/checksums.txt
+
+      - name: Warm Go module proxy for pkg.go.dev
+        working-directory: /tmp
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          go list -m "github.com/${GITHUB_REPOSITORY}@${TAG}"
+
+  index-cli-submodule:
+    if: startsWith(github.ref, 'refs/tags/cmd/hive/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Warm Go module proxy for cmd/hive submodule
+        working-directory: /tmp
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          ver="${TAG#cmd/hive/}"
+          go list -m "github.com/${GITHUB_REPOSITORY}/cmd/hive@${ver}"
