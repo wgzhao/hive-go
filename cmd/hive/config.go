@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/wgzhao/hive-go"
-	"github.com/wgzhao/hive-go/internal/hiveconf"
+	"github.com/wgzhao/hive-go/cmd/hive/internal/hiveconf"
 	"golang.org/x/term"
 )
 

@@ -6,7 +6,7 @@ BIN := hive
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO ?= go
 
-.PHONY: all build install vet e2e test generate assets clean release cross help
+.PHONY: all build install vet e2e e2e-cli e2e-lib test generate assets clean release cross help
 
 all: build
 
@@ -17,10 +17,15 @@ install:
 	CGO_ENABLED=0 $(GO) install -trimpath -ldflags "$(LDFLAGS)" ./cmd/hive
 
 vet:
-	$(GO) vet ./...
+	$(GO) vet ./... ./cmd/hive/...
 
-e2e: build
+e2e-cli: build
 	bash cmd/hive/e2e/run.sh
+
+e2e-lib:
+	$(GO) test -v -race -tags=e2e ./...
+
+e2e: e2e-cli e2e-lib
 
 # There are deliberately no unit tests; E2E is the verification mechanism.
 test: vet
@@ -59,8 +64,10 @@ help:
 	@echo "Targets:"
 	@echo "  build      build ./$(BIN) (the installed command is 'hive')"
 	@echo "  install    go install the CLI as 'hive'"
-	@echo "  vet        go vet ./..."
-	@echo "  e2e        run the real-server E2E suite (requires HIVE_ALLOW_DDL=1)"
+	@echo "  vet        go vet across root library and cmd/hive submodule"
+	@echo "  e2e        run both CLI and library E2E suites (requires HIVE_ALLOW_DDL=1)"
+	@echo "  e2e-cli    run the CLI E2E suite (requires HIVE_ALLOW_DDL=1)"
+	@echo "  e2e-lib    run the Go library & database/sql driver E2E suite (requires HIVE_ALLOW_DDL=1)"
 	@echo "  test       alias for vet (no unit tests)"
 	@echo "  generate   regenerate internal/tcliservice (thrift 0.19.0)"
 	@echo "  assets     regenerate docs images (requires Pillow)"

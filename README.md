@@ -91,6 +91,82 @@ Cross-compilation is supported:
 make cross          # linux/darwin/windows, amd64+arm64
 ```
 
+## Go library
+
+`hive-go` can be imported directly as a pure-Go library. The root module depends
+only on `github.com/apache/thrift` — the CLI lives in an independent `cmd/hive`
+submodule so CLI dependencies (`readline`, `getopt`, `runewidth`, `term`) are
+not pulled into library consumers.
+
+```bash
+go get github.com/wgzhao/hive-go
+```
+
+### Standard `database/sql` driver
+
+Import the `driver` subpackage to register the `"hive"` driver with
+`database/sql` (standard connection pooling, `Scan`, column type metadata, and
+lexer-aware `?` parameter binding):
+
+```go
+package main
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"log"
+
+	hivedriver "github.com/wgzhao/hive-go/driver"
+)
+
+func main() {
+	db, err := sql.Open("hive", "hive2://hive@127.0.0.1:10000/default")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	// Or open with programmatic hive.Config via sql.OpenDB(hivedriver.NewConnector(cfg)).
+	_ = hivedriver.NewConnector
+
+	var x int64
+	var s string
+	if err := db.QueryRowContext(context.Background(), "SELECT ?, ?", 1, "hello").Scan(&x, &s); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(x, s)
+}
+```
+
+### Native client
+
+Use `github.com/wgzhao/hive-go` directly when you need per-session control over
+operation logs (`OperationLogFunc`), live progress callbacks (`ProgressFunc`),
+or streaming `hive.Value` cells with typed accessors (`Bool`, `Int64`,
+`Float64`, `Bytes`, `Any`):
+
+```go
+cfg, err := hive.ParseDSN("hive2://hive@127.0.0.1:10000/default")
+if err != nil {
+	log.Fatal(err)
+}
+client, err := hive.Connect(ctx, cfg)
+if err != nil {
+	log.Fatal(err)
+}
+defer client.Close()
+
+if err := client.Ping(ctx); err != nil {
+	log.Fatal(err)
+}
+res, err := client.Execute(ctx, "SELECT 1 AS x, 'hello' AS s")
+if err != nil {
+	log.Fatal(err)
+}
+defer res.Close()
+```
+
 ## Quick start
 
 ```bash
@@ -421,9 +497,11 @@ cancellation.
 
 ## E2E tests
 
-The suite creates a uniquely named temporary database, runs medium-to-hard
-cases against the real server, and drops the database at the end. It refuses to
-run unless `HIVE_ALLOW_DDL=1` is set.
+`make e2e` runs both the CLI E2E suite (`make e2e-cli`) and the Go library /
+`database/sql` driver E2E suite (`make e2e-lib`, executed with `-race`). Each
+suite creates a uniquely named temporary database, runs real-server cases, and
+drops the database at the end. Both refuse to run unless `HIVE_ALLOW_DDL=1` is
+set.
 
 ```bash
 HIVE_HOST=127.0.0.1 \
@@ -431,7 +509,7 @@ HIVE_PORT=10000 \
 HIVE_AUTH=none \
 HIVE_USER=hive \
 HIVE_ALLOW_DDL=1 \
-make e2e
+make e2e          # or make e2e-cli / make e2e-lib
 ```
 
 Replace `HIVE_HOST`/`HIVE_PORT` with your endpoint. In the verified

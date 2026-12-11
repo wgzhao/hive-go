@@ -205,6 +205,39 @@ func (c *Client) Protocol() string {
 	return strings.TrimPrefix(name, "HIVE_CLI_SERVICE_PROTOCOL_")
 }
 
+// IsClosed reports whether the client session has been closed.
+func (c *Client) IsClosed() bool {
+	return c.session == nil || c.tc == nil
+}
+
+// Ping verifies that the HiveServer2 session is alive using a lightweight
+// GetInfo RPC that does not invoke a query execution engine.
+func (c *Client) Ping(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c.session == nil || c.tc == nil {
+		return ErrClosed
+	}
+	_, err := c.getInfo(ctx, tcliservice.TGetInfoType_CLI_DBMS_NAME)
+	return err
+}
+
+// Exec executes a statement that does not return rows (such as DDL or DML),
+// closes the server operation handle automatically, and returns the number of
+// modified rows when reported by the server (or 0 if unknown).
+func (c *Client) Exec(ctx context.Context, sql string) (int64, error) {
+	res, err := c.Execute(ctx, sql)
+	if err != nil {
+		return 0, err
+	}
+	rows, _ := res.RowsAffected()
+	if closeErr := res.Close(); closeErr != nil {
+		return rows, closeErr
+	}
+	return rows, nil
+}
+
 // ServerInfo returns the DBMS name and version reported by the server.
 func (c *Client) ServerInfo(ctx context.Context) (name, version string, err error) {
 	if c.session == nil || c.tc == nil {

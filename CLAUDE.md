@@ -7,27 +7,33 @@ command is `hive`.
 ## Layout
 
 - `hive.go` — public types: `Config`, `AuthMode`, `TransportMode`,
-  `ProgressUpdate`, `Column`, `Value`, `Row`.
-- `client.go` — `Connect`, session lifecycle, protocol selection, status/error
-  conversion.
+  `ProgressUpdate`, `Column`, `Value` (with typed accessors), `Row`.
+- `dsn.go` — `ParseDSN` for `hive2://`, `hive://`, and `jdbc:hive2://` URLs.
+- `client.go` — `Connect`, `Ping`, `Exec`, session lifecycle, protocol
+  selection, status/error conversion.
 - `execute.go` — `Execute`, operation polling, operation log draining
   (`FetchResults(fetchType=1)`), progress updates, metadata loading,
   cancellation.
 - `result.go` — `Result`, lazy `FetchResults` paging, `Close`.
 - `decode.go` — columnar, row-based, and blob rowset decoding; type metadata.
 - `errors.go` — `ServerError`, `ErrCanceled`, `ErrClosed`.
+- `driver/` — standard `database/sql/driver` implementation (`sql.Open("hive", dsn)`
+  and `driver.NewConnector(cfg)`), lexer-aware `?` parameter interpolation,
+  column type metadata, and `ErrBadConn` classification.
+- `e2e_test.go`, `driver/e2e_test.go` — `//go:build e2e` real-server E2E suites
+  for the native Go library and `database/sql` driver (`make e2e-lib`).
 - `internal/transport/` — TCP/TLS dial (`transport.go`), SASL PLAIN handshake
   (`sasl.go`), framed/buffered Thrift transports, and HTTP/HTTPS Thrift
   transport (`http.go`).
 - `internal/tcliservice/` — Hive 4.0.0 `TCLIService.thrift` and generated Go
   code (committed; do not edit by hand).
-- `internal/sqlsplit/` — quote/comment-aware SQL statement splitter and
-  completeness check.
-- `internal/hiveconf/` — `hive-site.xml` reader.
-- `cmd/hive/` — CLI: flags/config, batch stream, REPL, meta commands, live
-  operation log / progress rendering (`progress.go`), syntax highlighting
-  (`highlight.go`), output formats.
-- `cmd/hive/e2e/` — real-server E2E suite, goldens, artifacts.
+- `cmd/hive/` — independent Go submodule (`cmd/hive/go.mod`, wired locally via
+  root `go.work`) so root library consumers only depend on `apache/thrift`.
+  Contains `cmd/hive/internal/sqlsplit/` (SQL splitter),
+  `cmd/hive/internal/hiveconf/` (`hive-site.xml` / Beeline config reader),
+  CLI flags/config, batch stream, REPL, meta commands, live progress rendering,
+  syntax highlighting, and output formats.
+- `cmd/hive/e2e/` — real-server CLI E2E suite, goldens, artifacts (`make e2e-cli`).
 
 ## Protocol contract
 
