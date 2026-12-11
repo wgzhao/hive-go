@@ -5,6 +5,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-11
+
+### Added
+
+- Importable Go library API (`go get github.com/wgzhao/hive-go`): `ParseDSN`
+  for `hive2://`, `hive://`, and `jdbc:hive2://` URLs, plus `Client.Ping`,
+  `Client.Exec`, and `Client.IsClosed`.
+- Standard `database/sql` driver in the `driver` subpackage:
+  `sql.Open("hive", dsn)` or `sql.OpenDB(driver.NewConnector(cfg))`, with
+  column type metadata, `driver.ErrBadConn` classification, and lexer-aware
+  `?` parameter interpolation that ignores placeholders inside string
+  literals, quoted identifiers, and comments.
+- Typed `Value` accessors (`Bool`, `Int64`, `Float64`, `Bytes`, `Any`, and
+  `String`) that expose the native Go values decoded from Thrift without
+  re-parsing the display text.
+- `AuthNoSASL` constant; `AuthNosASL` remains as a deprecated alias.
+- Real-server E2E suites for the native library and the `database/sql` driver
+  (`make e2e-lib`), wired into CI.
+
+### Changed
+
+- `cmd/hive` is now an independent Go submodule
+  (`github.com/wgzhao/hive-go/cmd/hive`), so library consumers depend only on
+  `apache/thrift`. The `hiveconf` and `sqlsplit` packages moved under
+  `cmd/hive/internal`. Install the CLI with
+  `go install github.com/wgzhao/hive-go/cmd/hive@latest`.
+- Release tags now warm the Go module proxy so new versions appear on
+  pkg.go.dev promptly.
+
 ## [0.5.0] - 2026-12-10
 
 ### Added
@@ -197,7 +226,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/wgzhao/hive-go/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wgzhao/hive-go/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/wgzhao/hive-go/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/wgzhao/hive-go/compare/v0.2.0...v0.3.0

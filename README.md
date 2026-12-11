@@ -220,10 +220,11 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 
 ## Status
 
-**v0.5.0 is the current release.** It adds the `markdown` output format (alias
-`md`) and strips HiveServer2's `table.` column-name prefixes in CLI output by
-default, with `--show-table-prefix` to keep the raw server names. The client
-is functional and verified, but the project is pre-1.0: CLI flags and the Go
+**v0.6.0 is the current release.** It makes the repository importable as a Go
+library: a native client API with `ParseDSN`, typed `Value` accessors, and a
+standard `database/sql` driver (`sql.Open("hive", dsn)`). The CLI moved to its
+own `cmd/hive` submodule so library users only pull in `apache/thrift`. The
+client is functional and verified, but the project is pre-1.0: CLI flags and the Go
 API may change, and it has not been hardened for every production environment.
 See the [changelog](CHANGELOG.md) for release contents.
 
