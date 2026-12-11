@@ -12,7 +12,7 @@ import (
 
 	"github.com/chzyer/readline"
 	hive "github.com/wgzhao/hive-go"
-	"github.com/wgzhao/hive-go/internal/sqlsplit"
+	"github.com/wgzhao/hive-go/cmd/hive/internal/sqlsplit"
 )
 
 type replState struct {

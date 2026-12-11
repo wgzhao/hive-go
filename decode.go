@@ -109,42 +109,50 @@ func columnValue(col *tcliservice.TColumn, i int) (Value, error) {
 		if i >= len(col.BoolVal.Values) || isNull(col.BoolVal.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatBool(col.BoolVal.Values[i]), Kind: KindBool}, nil
+		v := col.BoolVal.Values[i]
+		return Value{Text: strconv.FormatBool(v), Kind: KindBool, raw: v}, nil
 	case col.ByteVal != nil:
 		if i >= len(col.ByteVal.Values) || isNull(col.ByteVal.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.ByteVal.Values[i]), 10), Kind: KindNumber}, nil
+		v := int64(col.ByteVal.Values[i])
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I16Val != nil:
 		if i >= len(col.I16Val.Values) || isNull(col.I16Val.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.I16Val.Values[i]), 10), Kind: KindNumber}, nil
+		v := int64(col.I16Val.Values[i])
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I32Val != nil:
 		if i >= len(col.I32Val.Values) || isNull(col.I32Val.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.I32Val.Values[i]), 10), Kind: KindNumber}, nil
+		v := int64(col.I32Val.Values[i])
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I64Val != nil:
 		if i >= len(col.I64Val.Values) || isNull(col.I64Val.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(col.I64Val.Values[i], 10), Kind: KindNumber}, nil
+		v := col.I64Val.Values[i]
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.DoubleVal != nil:
 		if i >= len(col.DoubleVal.Values) || isNull(col.DoubleVal.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: formatDouble(col.DoubleVal.Values[i]), Kind: KindNumber}, nil
+		v := col.DoubleVal.Values[i]
+		return Value{Text: formatDouble(v), Kind: KindNumber, raw: v}, nil
 	case col.StringVal != nil:
 		if i >= len(col.StringVal.Values) || isNull(col.StringVal.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: col.StringVal.Values[i], Kind: KindString}, nil
+		v := col.StringVal.Values[i]
+		return Value{Text: v, Kind: KindString, raw: v}, nil
 	case col.BinaryVal != nil:
 		if i >= len(col.BinaryVal.Values) || isNull(col.BinaryVal.Nulls, i) {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: string(col.BinaryVal.Values[i]), Kind: KindBinary}, nil
+		v := col.BinaryVal.Values[i]
+		return Value{Text: string(v), Kind: KindBinary, raw: v}, nil
 	}
 	return Value{}, fmt.Errorf("column has no value union")
 }
@@ -186,37 +194,44 @@ func columnValueFromRow(col *tcliservice.TColumnValue) (Value, error) {
 		if col.BoolVal.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatBool(col.BoolVal.GetValue()), Kind: KindBool}, nil
+		v := col.BoolVal.GetValue()
+		return Value{Text: strconv.FormatBool(v), Kind: KindBool, raw: v}, nil
 	case col.ByteVal != nil:
 		if col.ByteVal.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.ByteVal.GetValue()), 10), Kind: KindNumber}, nil
+		v := int64(col.ByteVal.GetValue())
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I16Val != nil:
 		if col.I16Val.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.I16Val.GetValue()), 10), Kind: KindNumber}, nil
+		v := int64(col.I16Val.GetValue())
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I32Val != nil:
 		if col.I32Val.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(int64(col.I32Val.GetValue()), 10), Kind: KindNumber}, nil
+		v := int64(col.I32Val.GetValue())
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.I64Val != nil:
 		if col.I64Val.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: strconv.FormatInt(col.I64Val.GetValue(), 10), Kind: KindNumber}, nil
+		v := col.I64Val.GetValue()
+		return Value{Text: strconv.FormatInt(v, 10), Kind: KindNumber, raw: v}, nil
 	case col.DoubleVal != nil:
 		if col.DoubleVal.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: formatDouble(col.DoubleVal.GetValue()), Kind: KindNumber}, nil
+		v := col.DoubleVal.GetValue()
+		return Value{Text: formatDouble(v), Kind: KindNumber, raw: v}, nil
 	case col.StringVal != nil:
 		if col.StringVal.Value == nil {
 			return Value{Null: true}, nil
 		}
-		return Value{Text: col.StringVal.GetValue(), Kind: KindString}, nil
+		v := col.StringVal.GetValue()
+		return Value{Text: v, Kind: KindString, raw: v}, nil
 	}
 	return Value{}, fmt.Errorf("row value has no union field")
 }

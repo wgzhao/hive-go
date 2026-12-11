@@ -25,6 +25,9 @@ jobs:
             - '**/*.go'
             - 'go.mod'
             - 'go.sum'
+            - 'go.work'
+            - 'cmd/hive/go.mod'
+            - 'cmd/hive/go.sum'
             - 'Makefile'
             - 'cmd/hive/e2e/**'
             - '.github/workflows/tests.yml'
@@ -48,7 +51,7 @@ jobs:
     - name: make build
       run: make build
 
-    # There are no unit tests; `make test` is go vet.
+    # There are no unit tests; `make test` is go vet across root and cmd/hive.
     - name: make test
       run: make test
 
@@ -79,7 +82,7 @@ jobs:
       env:
         HIVE_IMAGE: apache/hive:4.0.1
 
-    - name: make e2e
+    - name: make e2e (CLI + Go library & database/sql driver)
       env:
         HIVE_HOST: 127.0.0.1
         HIVE_PORT: "10000"
@@ -128,14 +131,14 @@ jobs:
       with:
         go-version-file: go.mod
 
-    # The library and CLI are pure Go, so every target should compile without
-    # requiring cgo or platform-specific toolchains.
+    # The library, database/sql driver, and CLI are pure Go, so every target
+    # should compile without requiring cgo or platform-specific toolchains.
     - name: cross-compile
       env:
         GOOS: ${{ matrix.goos }}
         GOARCH: ${{ matrix.goarch }}
         CGO_ENABLED: "0"
-      run: go build ./...
+      run: go build ./... ./cmd/hive/...
 
   # A single stable check for branch protection. It succeeds when the code
   # jobs pass, and when they are intentionally skipped for docs-only changes.

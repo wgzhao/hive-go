@@ -11,7 +11,7 @@ import (
 	"time"
 
 	hive "github.com/wgzhao/hive-go"
-	"github.com/wgzhao/hive-go/internal/sqlsplit"
+	"github.com/wgzhao/hive-go/cmd/hive/internal/sqlsplit"
 )
 
 // errScriptFailed reports that --force continued past one or more errors.

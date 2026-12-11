@@ -21,8 +21,10 @@ type AuthMode string
 const (
 	// AuthNone uses SASL PLAIN without a server-side password check.
 	AuthNone AuthMode = "none"
-	// AuthNosASL skips SASL entirely.
-	AuthNosASL AuthMode = "nosasl"
+	// AuthNoSASL skips SASL entirely.
+	AuthNoSASL AuthMode = "nosasl"
+	// AuthNosASL is a deprecated alias for AuthNoSASL.
+	AuthNosASL AuthMode = AuthNoSASL
 	// AuthLDAP uses SASL PLAIN with LDAP-backed credentials.
 	AuthLDAP AuthMode = "ldap"
 )
@@ -315,11 +317,80 @@ const (
 )
 
 // Value is one cell of a result row. Hive returns timestamps, decimals and
-// complex values as strings, so Text is the canonical representation.
+// complex values as strings, so Text is the canonical display representation,
+// while typed accessors (Bool, Int64, Float64, Bytes, Any) expose the native
+// Go values decoded from Thrift without re-parsing.
 type Value struct {
 	Null bool
 	Text string
 	Kind Kind
+	raw  any
+}
+
+// String returns the canonical textual representation of the value.
+func (v Value) String() string {
+	return v.Text
+}
+
+// Any returns the underlying native Go value (bool, int64, float64, []byte,
+// or string), or nil when Null is true.
+func (v Value) Any() any {
+	if v.Null {
+		return nil
+	}
+	if v.raw != nil {
+		return v.raw
+	}
+	return v.Text
+}
+
+// Bool returns the boolean value, or an error if the value is null or not a boolean.
+func (v Value) Bool() (bool, error) {
+	if v.Null {
+		return false, fmt.Errorf("hive: value is null")
+	}
+	if b, ok := v.raw.(bool); ok {
+		return b, nil
+	}
+	return strconv.ParseBool(v.Text)
+}
+
+// Int64 returns the integer value, or an error if the value is null or not an integer.
+func (v Value) Int64() (int64, error) {
+	if v.Null {
+		return 0, fmt.Errorf("hive: value is null")
+	}
+	if n, ok := v.raw.(int64); ok {
+		return n, nil
+	}
+	return strconv.ParseInt(v.Text, 10, 64)
+}
+
+// Float64 returns the floating-point value, or an error if the value is null or not numeric.
+func (v Value) Float64() (float64, error) {
+	if v.Null {
+		return 0, fmt.Errorf("hive: value is null")
+	}
+	switch n := v.raw.(type) {
+	case float64:
+		return n, nil
+	case int64:
+		return float64(n), nil
+	}
+	return strconv.ParseFloat(v.Text, 64)
+}
+
+// Bytes returns the raw byte slice for binary or string values, or nil when null.
+func (v Value) Bytes() ([]byte, error) {
+	if v.Null {
+		return nil, nil
+	}
+	if b, ok := v.raw.([]byte); ok {
+		out := make([]byte, len(b))
+		copy(out, b)
+		return out, nil
+	}
+	return []byte(v.Text), nil
 }
 
 // Row is one result row.
