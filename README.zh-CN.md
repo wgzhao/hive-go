@@ -215,7 +215,7 @@ jdbc:hive2://host:10000/default;auth=NONE
 
 ## 当前状态
 
-**当前最新版本为 v0.6.0。** 该版本将仓库重构为可导入的 Go 库：提供带 `ParseDSN` 的原生客户端 API、带类型访问器的 `Value` 以及标准 `database/sql` 驱动（`sql.Open("hive", dsn)`）；CLI 迁移至独立的 `cmd/hive-go` 子模块，使库用户只需依赖 `apache/thrift`。目前客户端功能完整且经过端到端验证，但仍处于 1.0 之前的演进阶段：CLI 参数和 Go API 仍可能调整，也尚未针对所有生产环境完成全面加固。版本变更详情请参阅 [更新日志](CHANGELOG.md)。
+**当前最新版本为 v0.7.0。** 该版本将 CLI 二进制与独立子模块从 `hive` / `cmd/hive` 更名为 `hive-go` / `cmd/hive-go`，以便与官方 Java 版 Hive CLI 安全共存，并新增内置 `hive-go shim` 命令用于管理可选的 `hive` 兼容软链；根模块继续作为仅依赖 `apache/thrift` 的纯 Go 库与 `database/sql` 驱动提供。目前客户端功能完整且经过端到端验证，但仍处于 1.0 之前的演进阶段：CLI 参数和 Go API 仍可能调整，也尚未针对所有生产环境完成全面加固。版本变更详情请参阅 [更新日志](CHANGELOG.md)。
 
 已针对真实 HiveServer2 完成端到端（E2E）验证：
 

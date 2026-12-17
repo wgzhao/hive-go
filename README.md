@@ -253,13 +253,15 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 
 ## Status
 
-**v0.6.0 is the current release.** It makes the repository importable as a Go
-library: a native client API with `ParseDSN`, typed `Value` accessors, and a
-standard `database/sql` driver (`sql.Open("hive", dsn)`). The CLI moved to its
-own `cmd/hive-go` submodule so library users only pull in `apache/thrift`. The
-client is functional and verified, but the project is pre-1.0: CLI flags and the Go
-API may change, and it has not been hardened for every production environment.
-See the [changelog](CHANGELOG.md) for release contents.
+**v0.7.0 is the current release.** It renames the CLI binary and independent
+`cmd/hive-go` submodule from `hive` to `hive-go` for safe coexistence with the
+official Java Hive CLI, and adds the built-in `hive-go shim` command for
+managing optional `hive` compatibility symlinks. The root module remains an
+importable pure-Go library (`ParseDSN`, typed `Value` accessors, and the
+`database/sql` driver) depending only on `apache/thrift`. The client is
+functional and verified, but the project is pre-1.0: CLI flags and the Go API
+may change, and it has not been hardened for every production environment. See
+the [changelog](CHANGELOG.md) for release contents.
 
 Verified end-to-end against a real HiveServer2:
 

@@ -5,6 +5,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
+### Added
+
+- Built-in compatibility shim management: `hive-go shim install [--dir DIR] [--force]`,
+  `hive-go shim uninstall [--dir DIR]`, and `hive-go shim status [--dir DIR]`
+  to create, inspect, and safely remove a `hive` symlink pointing to `hive-go`
+  with conflict protection, PATH resolution diagnostics, and stable entry-path
+  tracking across Homebrew Cellar upgrades.
+- Chinese README (`README.zh-CN.md`) with language switcher and Go Reference
+  badge.
+
+### Changed
+
+- **Breaking:** The installed CLI binary, CLI Go submodule, and release archives
+  are renamed from `hive` / `cmd/hive` / `hive-<tag>-<os>-<arch>.*` to
+  `hive-go` / `cmd/hive-go` / `hive-go-<tag>-<os>-<arch>.*` so `hive-go` can
+  coexist safely with the official Java Hive CLI. Install with
+  `go install github.com/wgzhao/hive-go/cmd/hive-go@latest`.
+  To continue invoking it as `hive`, use `alias hive=hive-go`,
+  `hive-go shim install`, or (on Homebrew) prepend
+  `$(brew --prefix hive-go)/libexec/compat` to `PATH`.
+- `--version`, error prefixes, and the REPL prompt now identify the tool as
+  `hive-go` even when invoked through a `hive` shim.
+
 ## [0.6.0] - 2026-12-11
 
 ### Added
@@ -226,7 +251,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/wgzhao/hive-go/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/wgzhao/hive-go/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wgzhao/hive-go/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/wgzhao/hive-go/compare/v0.3.0...v0.4.0
