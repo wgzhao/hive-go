@@ -128,10 +128,83 @@ func resolveSelfTarget() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = resolved
+	realTarget := resolvePath(exe)
+	if stable := preferredStableTarget(exe, realTarget); stable != "" {
+		return stable, nil
 	}
-	return filepath.Abs(exe)
+	return realTarget, nil
+}
+
+// preferredStableTarget returns a version-independent entry path (such as a
+// Homebrew prefix symlink like /opt/homebrew/bin/hive-go) when available, so
+// shims keep working across upgrades that remove old Cellar directories.
+func preferredStableTarget(exe, realTarget string) string {
+	wantBase := platformExeName(binaryBaseName)
+
+	isStableMatch := func(cand string) bool {
+		if cand == "" {
+			return false
+		}
+		abs, err := filepath.Abs(cand)
+		if err != nil {
+			return false
+		}
+		if !strings.EqualFold(filepath.Base(abs), wantBase) {
+			return false
+		}
+		return sameCleanPath(resolvePath(abs), realTarget)
+	}
+
+	if len(os.Args) > 0 && os.Args[0] != "" {
+		arg0 := os.Args[0]
+		var cand string
+		if strings.ContainsRune(arg0, os.PathSeparator) || (runtime.GOOS == "windows" && strings.ContainsRune(arg0, '/')) {
+			cand = arg0
+		} else if found, err := exec.LookPath(arg0); err == nil {
+			cand = found
+		}
+		if isStableMatch(cand) && !isCellarPath(cand) {
+			abs, _ := filepath.Abs(cand)
+			return abs
+		}
+	}
+
+	if isStableMatch(exe) && !isCellarPath(exe) {
+		abs, _ := filepath.Abs(exe)
+		return abs
+	}
+
+	if prefix, formula, ok := splitHomebrewCellar(realTarget); ok {
+		for _, cand := range []string{
+			filepath.Join(prefix, "bin", wantBase),
+			filepath.Join(prefix, "opt", formula, "bin", wantBase),
+		} {
+			if isStableMatch(cand) {
+				abs, _ := filepath.Abs(cand)
+				return abs
+			}
+		}
+	}
+
+	return ""
+}
+
+func isCellarPath(p string) bool {
+	_, _, ok := splitHomebrewCellar(p)
+	return ok
+}
+
+func splitHomebrewCellar(p string) (prefix, formula string, ok bool) {
+	slashed := filepath.ToSlash(filepath.Clean(p))
+	idx := strings.Index(slashed, "/Cellar/")
+	if idx < 0 {
+		return "", "", false
+	}
+	rest := strings.Split(slashed[idx+len("/Cellar/"):], "/")
+	if len(rest) < 3 || rest[0] == "" {
+		return "", "", false
+	}
+	return filepath.FromSlash(slashed[:idx]), rest[0], true
 }
 
 func resolveShimDir(dirFlag, target string) (string, error) {
@@ -251,7 +324,7 @@ func printShimStatus(target, linkPath string, stdout io.Writer) {
 		return
 	}
 	resolved := resolvePath(found)
-	if sameCleanPath(resolved, target) {
+	if sameCleanPath(resolved, resolvePath(target)) {
 		fmt.Fprintf(stdout, "PATH:   %s -> %s (resolves to %s)\n", found, resolved, binaryBaseName)
 	} else {
 		fmt.Fprintf(stdout, "PATH:   %s -> %s (other binary, not %s)\n", found, resolved, binaryBaseName)
@@ -267,7 +340,7 @@ func warnPathResolution(target, linkPath string, stderr io.Writer) {
 		return
 	}
 	resolved := resolvePath(found)
-	if !sameCleanPath(resolved, target) {
+	if !sameCleanPath(resolved, resolvePath(target)) {
 		fmt.Fprintf(stderr, "note: '%s' currently resolves to %s earlier in PATH; place %s before it in PATH to take precedence\n",
 			shimName, found, dir)
 	}
@@ -294,8 +367,8 @@ func classifyShim(linkPath string, fi os.FileInfo, target string) (shimState, st
 		dest = filepath.Join(filepath.Dir(linkPath), dest)
 	}
 	resolved := resolvePath(dest)
-	if sameCleanPath(resolved, target) {
-		return shimMatchesTarget, resolved
+	if sameCleanPath(resolved, resolvePath(target)) {
+		return shimMatchesTarget, dest
 	}
 	// Treat a dangling symlink whose target basename matches our binary as a
 	// stale managed shim so install can repair it and uninstall can clean it up.

@@ -36,7 +36,7 @@
   <img src="docs/demo.png" width="760" alt="hive-go running a SELECT query and printing a table">
 </p>
 
-本项目与安装后的命令行程序均名为 **`hive-go`**（与 `hdfs-go`、`mongo-go` 保持统一），可与官方 Java 版 `hive` 安全共存。如需继续使用 `hive` 命令名，可使用内置的 [`hive-go shim install`](#作为-hive-命令使用兼容软链-shim) 创建软链接或配置 Shell 别名。它直接基于 Thrift `TCLIService` 协议与 HiveServer2 通信，因此运行机器上完全不需要 JVM、Hadoop 客户端库、`hive-jdbc` 或 Hive 安装环境。
+本项目与安装后的命令行程序均名为 **`hive-go`**（与 `mongo-go` 保持统一），可与官方 Java 版 `hive` 安全共存。如需继续使用 `hive` 命令名，可使用内置的 [`hive-go shim install`](#作为-hive-命令使用兼容软链-shim) 创建软链接或配置 Shell 别名。它直接基于 Thrift `TCLIService` 协议与 HiveServer2 通信，因此运行机器上完全不需要 JVM、Hadoop 客户端库、`hive-jdbc` 或 Hive 安装环境。
 
 与 Beeline 相比，`hive-go` 的定位更加聚焦：连接服务、执行 SQL、流式读取结果集、支持交互式 REPL 和脚本执行，并将结果输出为表格、竖排块、Markdown 表格、CSV、TSV、DSV 或 JSON。
 

@@ -37,8 +37,8 @@
 </p>
 
 The project and installed command are both called **`hive-go`** (matching
-`hdfs-go` and `mongo-go`), so it can safely coexist with the official Java
-`hive` CLI. If you want to invoke it as `hive`, use the built-in
+`mongo-go`), so it can safely coexist with the official Java `hive` CLI. If you
+want to invoke it as `hive`, use the built-in
 [`hive-go shim install`](#using-as-hive-compatibility-shim) command or a shell
 alias. It speaks the Thrift `TCLIService` protocol directly, so the machine
 running it does not need a JVM, Hadoop client libraries, `hive-jdbc`, or a Hive
