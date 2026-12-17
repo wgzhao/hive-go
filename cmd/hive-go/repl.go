@@ -12,7 +12,7 @@ import (
 
 	"github.com/chzyer/readline"
 	hive "github.com/wgzhao/hive-go"
-	"github.com/wgzhao/hive-go/cmd/hive/internal/sqlsplit"
+	"github.com/wgzhao/hive-go/cmd/hive-go/internal/sqlsplit"
 )
 
 type replState struct {
@@ -189,7 +189,7 @@ func runREPL(ctx context.Context, state *replState) int {
 }
 
 func (s *replState) prompt() string {
-	return fmt.Sprintf("hive (%s)> ", displayDatabase(s.currentDB))
+	return fmt.Sprintf("hive-go (%s)> ", displayDatabase(s.currentDB))
 }
 
 func (s *replState) snapshot() *resolvedOptions {

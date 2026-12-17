@@ -36,12 +36,15 @@
   <img src="docs/demo.png" width="760" alt="hive-go running a SELECT query and printing a table">
 </p>
 
-The project is called **hive-go**; the installed command is **`hive`**, mirroring
-`hdfs-go`'s `hdfs` binary. It speaks the Thrift `TCLIService` protocol directly,
-so the machine running it does not need a JVM, Hadoop client libraries,
-`hive-jdbc`, or a Hive installation.
+The project and installed command are both called **`hive-go`** (matching
+`hdfs-go` and `mongo-go`), so it can safely coexist with the official Java
+`hive` CLI. If you want to invoke it as `hive`, use the built-in
+[`hive-go shim install`](#using-as-hive-compatibility-shim) command or a shell
+alias. It speaks the Thrift `TCLIService` protocol directly, so the machine
+running it does not need a JVM, Hadoop client libraries, `hive-jdbc`, or a Hive
+installation.
 
-`hive` is intentionally narrower than Beeline: it connects, runs SQL, streams
+`hive-go` is intentionally narrower than Beeline: it connects, runs SQL, streams
 result sets, supports a REPL and scripts, and prints results as tables,
 vertical blocks, Markdown tables, CSV, TSV, DSV, or JSON.
 
@@ -69,7 +72,7 @@ vertical blocks, Markdown tables, CSV, TSV, DSV, or JSON.
 Requires Go 1.22+:
 
 ```bash
-go install github.com/wgzhao/hive-go/cmd/hive@latest
+go install github.com/wgzhao/hive-go/cmd/hive-go@latest
 ```
 
 The binary lands in `$(go env GOPATH)/bin` (usually `~/go/bin`). Add that
@@ -77,17 +80,17 @@ directory to `PATH` if it is not there already.
 
 ### Prebuilt binaries
 
-Tagged releases publish `hive-<tag>-<os>-<arch>.tar.gz` for Linux and macOS and
+Tagged releases publish `hive-go-<tag>-<os>-<arch>.tar.gz` for Linux and macOS and
 `.zip` for Windows, covering `amd64` and `arm64`. Download the archive for your
 platform from [Releases](https://github.com/wgzhao/hive-go/releases), extract
-it, and put `hive` on `PATH`.
+it, and put `hive-go` on `PATH`.
 
 ### From source
 
 ```bash
-make build          # produces ./hive
+make build          # produces ./hive-go
 # or
-CGO_ENABLED=0 go build -trimpath -o hive ./cmd/hive
+CGO_ENABLED=0 go build -trimpath -o hive-go ./cmd/hive-go
 ```
 
 Cross-compilation is supported:
@@ -96,10 +99,35 @@ Cross-compilation is supported:
 make cross          # linux/darwin/windows, amd64+arm64
 ```
 
+### Using as `hive` (compatibility shim)
+
+By default the binary is named `hive-go` so you can install and evaluate it
+alongside an existing Java `hive` CLI without overwriting scripts or binaries.
+
+When you want to run it as `hive`:
+
+- **Interactive shell only (safest — leaves scripts untouched):**
+
+  ```bash
+  alias hive=hive-go
+  ```
+
+- **Symlink shim (for both shells and scripts):**
+
+  ```bash
+  hive-go shim install              # creates 'hive' symlink next to hive-go
+  hive-go shim install --dir ~/.local/bin
+  hive-go shim status               # check symlink & PATH resolution
+  hive-go shim uninstall            # remove only symlinks managed by hive-go
+  ```
+
+  `shim install` refuses to overwrite an existing file or foreign symlink unless
+  `--force` is passed. `hive --version` always identifies itself as `hive-go`.
+
 ## Go library
 
 `hive-go` can be imported directly as a pure-Go library. The root module depends
-only on `github.com/apache/thrift` — the CLI lives in an independent `cmd/hive`
+only on `github.com/apache/thrift` — the CLI lives in an independent `cmd/hive-go`
 submodule so CLI dependencies (`readline`, `getopt`, `runewidth`, `term`) are
 not pulled into library consumers.
 
@@ -177,20 +205,20 @@ defer res.Close()
 ```bash
 # NONE auth. Hive ignores the password but requires a non-empty one; the
 # client supplies "x" automatically.
-hive -u hive2://127.0.0.1:10000/default -n hive \
+hive-go -u hive2://127.0.0.1:10000/default -n hive \
   -e "SELECT 1 AS x, 'hello' AS s"
 
 # Interactive REPL
-hive -u hive2://127.0.0.1:10000/default -n hive
+hive-go -u hive2://127.0.0.1:10000/default -n hive
 
 # Script file
-hive -u hive2://127.0.0.1:10000/default -n hive -f query.sql
+hive-go -u hive2://127.0.0.1:10000/default -n hive -f query.sql
 
 # Non-TTY stdin
-printf 'SELECT 1;\n' | hive -u hive2://127.0.0.1:10000/default
+printf 'SELECT 1;\n' | hive-go -u hive2://127.0.0.1:10000/default
 
 # JSON output for another tool
-hive -u hive2://127.0.0.1:10000/default -n hive \
+hive-go -u hive2://127.0.0.1:10000/default -n hive \
   --output-format json -e "SELECT * FROM default.demo LIMIT 10"
 ```
 
@@ -214,7 +242,7 @@ error.
 
 | Tool | Form | Pure Go | CLI | Notes |
 |---|---|---|---|---|
-| **hive** (this project) | HiveServer2 TCLIService client + CLI | yes | yes | No JVM/Hadoop/CGO; focused Hive UX |
+| **hive-go** (this project) | HiveServer2 TCLIService client + CLI | yes | yes | No JVM/Hadoop/CGO; focused Hive UX |
 | Apache Beeline | Java CLI | no | yes | The reference client; requires JVM + jars |
 | `usql` + `gohive/v2` | generic SQL CLI + Go driver | yes | yes | General psql-style tool; Hive is one driver among many |
 | `beltran/gohive/v2` | Go `database/sql` driver | yes | no | Library; Kerberos variant uses CGO |
@@ -228,7 +256,7 @@ Beeline for the common case: connect to HiveServer2, run SQL, read results.
 **v0.6.0 is the current release.** It makes the repository importable as a Go
 library: a native client API with `ParseDSN`, typed `Value` accessors, and a
 standard `database/sql` driver (`sql.Open("hive", dsn)`). The CLI moved to its
-own `cmd/hive` submodule so library users only pull in `apache/thrift`. The
+own `cmd/hive-go` submodule so library users only pull in `apache/thrift`. The
 client is functional and verified, but the project is pre-1.0: CLI flags and the Go
 API may change, and it has not been hardened for every production environment.
 See the [changelog](CHANGELOG.md) for release contents.
@@ -249,7 +277,7 @@ Verified end-to-end against a real HiveServer2:
   streaming tables, JSONL, binary formats, and the extended REPL commands
 
 No unit tests are used. The verification mechanism is the E2E suite under
-`cmd/hive/e2e/`, which talks to a real server and writes a repeatable
+`cmd/hive-go/e2e/`, which talks to a real server and writes a repeatable
 artifact directory.
 
 ## Authentication
@@ -534,7 +562,7 @@ workflow run. The verified private endpoint is not reachable from hosted
 runners, so runs against other servers remain manual or belong on a
 self-hosted runner.
 
-Artifacts are written to `cmd/hive/e2e/artifacts/<UTC timestamp>_<pid>/`:
+Artifacts are written to `cmd/hive-go/e2e/artifacts/<UTC timestamp>_<pid>/`:
 
 ```
 env.txt            host/port/auth/user/version, no password

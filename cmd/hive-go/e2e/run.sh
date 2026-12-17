@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# End-to-end tests for the hive CLI (project hive-go) against a real HiveServer2.
+# End-to-end tests for the hive-go CLI against a real HiveServer2.
 #
 # Required environment:
 #   HIVE_HOST=127.0.0.1
@@ -20,7 +20,7 @@ set -uo pipefail
 
 E2E_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 ROOT=$(cd "$E2E_DIR/../../.." && pwd)
-BIN=${HIVE_BIN:-${HIVE_GO_BIN:-$ROOT/hive}}
+BIN=${HIVE_BIN:-${HIVE_GO_BIN:-$ROOT/hive-go}}
 GOLDEN="$E2E_DIR/golden"
 
 HOST=${HIVE_HOST:-127.0.0.1}
@@ -40,8 +40,8 @@ if [ -n "${HIVE_PASSWORD:-}" ]; then
 fi
 
 if [ ! -x "$BIN" ]; then
-  echo "building hive..." >&2
-  (cd "$ROOT" && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o hive ./cmd/hive) || exit 1
+  echo "building hive-go..." >&2
+  (cd "$ROOT" && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o hive-go ./cmd/hive-go) || exit 1
 fi
 
 TS=$(date -u +%Y-%m-%dT%H-%M-%SZ)
@@ -975,6 +975,23 @@ if [ "$SLOW" = "1" ]; then
   fi
 else
   record cancel SKIP 0
+fi
+
+# Shim compatibility subcommand (install, status, conflict guard, uninstall).
+SHIM_DIR="$ARTIFACTS/shim-bin"
+if run_case shim_lifecycle 0 \
+  "'$BIN' shim install --dir '$SHIM_DIR' && '$BIN' shim status --dir '$SHIM_DIR' && '$SHIM_DIR/hive' --version && '$BIN' shim uninstall --dir '$SHIM_DIR'"; then
+  sdir="$ARTIFACTS/cases/shim_lifecycle"
+  if grep -q 'installed shim:' "$sdir/stdout" &&
+     grep -q '(installed)' "$sdir/stdout" &&
+     grep -q '^hive-go ' "$sdir/stdout" &&
+     grep -q 'removed shim:' "$sdir/stdout" &&
+     [ ! -e "$SHIM_DIR/hive" ]; then
+    record shim_lifecycle PASS 0
+  else
+    printf 'unexpected shim_lifecycle output\n' >> "$sdir/failure"
+    record shim_lifecycle FAIL 0
+  fi
 fi
 
 # ---------------------------------------------------------------- done

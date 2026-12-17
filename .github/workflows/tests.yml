@@ -26,10 +26,10 @@ jobs:
             - 'go.mod'
             - 'go.sum'
             - 'go.work'
-            - 'cmd/hive/go.mod'
-            - 'cmd/hive/go.sum'
+            - 'cmd/hive-go/go.mod'
+            - 'cmd/hive-go/go.sum'
             - 'Makefile'
-            - 'cmd/hive/e2e/**'
+            - 'cmd/hive-go/e2e/**'
             - '.github/workflows/tests.yml'
             - '.github/workflows/release.yml'
             - '.github/scripts/**'
@@ -51,7 +51,7 @@ jobs:
     - name: make build
       run: make build
 
-    # There are no unit tests; `make test` is go vet across root and cmd/hive.
+    # There are no unit tests; `make test` is go vet across root and cmd/hive-go.
     - name: make test
       run: make test
 
@@ -104,7 +104,7 @@ jobs:
       if: always()
       with:
         name: e2e-artifacts
-        path: cmd/hive/e2e/artifacts/
+        path: cmd/hive-go/e2e/artifacts/
         if-no-files-found: warn
         retention-days: 14
 
@@ -138,7 +138,7 @@ jobs:
         GOOS: ${{ matrix.goos }}
         GOARCH: ${{ matrix.goarch }}
         CGO_ENABLED: "0"
-      run: go build ./... ./cmd/hive/...
+      run: go build ./... ./cmd/hive-go/...
 
   # A single stable check for branch protection. It succeeds when the code
   # jobs pass, and when they are intentionally skipped for docs-only changes.

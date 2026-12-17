@@ -1,4 +1,4 @@
-module github.com/wgzhao/hive-go/cmd/hive
+module github.com/wgzhao/hive-go/cmd/hive-go
 
 go 1.22
 

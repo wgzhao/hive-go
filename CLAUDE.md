@@ -1,8 +1,9 @@
 # hive-go
 
 Pure-Go HiveServer2 client and CLI. No JVM, Hadoop client libraries, CGO, or
-Hive installation are required. The project/module is `hive-go`; the installed
-command is `hive`.
+Hive installation are required. The project/module and installed command are
+both `hive-go` (with an optional `hive-go shim install` command for creating a
+`hive` compatibility symlink).
 
 ## Layout
 
@@ -27,13 +28,13 @@ command is `hive`.
   transport (`http.go`).
 - `internal/tcliservice/` — Hive 4.0.0 `TCLIService.thrift` and generated Go
   code (committed; do not edit by hand).
-- `cmd/hive/` — independent Go submodule (`cmd/hive/go.mod`, wired locally via
+- `cmd/hive-go/` — independent Go submodule (`cmd/hive-go/go.mod`, wired locally via
   root `go.work`) so root library consumers only depend on `apache/thrift`.
-  Contains `cmd/hive/internal/sqlsplit/` (SQL splitter),
-  `cmd/hive/internal/hiveconf/` (`hive-site.xml` / Beeline config reader),
+  Contains `cmd/hive-go/internal/sqlsplit/` (SQL splitter),
+  `cmd/hive-go/internal/hiveconf/` (`hive-site.xml` / Beeline config reader),
   CLI flags/config, batch stream, REPL, meta commands, live progress rendering,
-  syntax highlighting, and output formats.
-- `cmd/hive/e2e/` — real-server CLI E2E suite, goldens, artifacts (`make e2e-cli`).
+  syntax highlighting, output formats, and `shim` symlink management.
+- `cmd/hive-go/e2e/` — real-server CLI E2E suite, goldens, artifacts (`make e2e-cli`).
 
 ## Protocol contract
 
@@ -85,7 +86,7 @@ After cancellation the session is reusable.
 ## Testing policy
 
 - Do not add unit tests. The project verifies behavior with E2E tests against a
-  real HiveServer2 (`cmd/hive/e2e/run.sh`), and produces an artifact
+  real HiveServer2 (`cmd/hive-go/e2e/run.sh`), and produces an artifact
   directory (`env.txt`, per-case stdout/stderr/exit, `report.txt`,
   `report.json`, cleanup result).
 - E2E must use a uniquely named temporary database and drop it with

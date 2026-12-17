@@ -6,8 +6,8 @@
 *.test
 
 # E2E
-/cmd/hive/e2e/artifacts/
-/cmd/hive/e2e/.env
+/cmd/hive-go/e2e/artifacts/
+/cmd/hive-go/e2e/.env
 
 # local history
 .hive-go_history

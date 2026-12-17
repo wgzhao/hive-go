@@ -5,7 +5,8 @@ import (
 	"io"
 )
 
-const usageText = `Usage: hive [OPTIONS] [SQL]
+const usageText = `Usage: hive-go [OPTIONS]
+       hive-go shim <install|uninstall|status> [--dir DIR] [--force]
 
 A pure-Go HiveServer2 command-line client and replacement for the Java Hive CLI.
 
@@ -76,6 +77,11 @@ REPL options:
 Other:
   -h, --help                print this help and exit
   -v, --version             print the version and exit
+
+Compatibility shim:
+  shim install              create a 'hive' symlink pointing to hive-go
+  shim uninstall            remove a 'hive' symlink managed by hive-go
+  shim status               show 'hive' shim status and PATH resolution
 
 Environment:
   HIVE_SERVER2_URL, HIVE_CONNECTION, HIVE_HOST, HIVE_PORT, HIVE_DATABASE,

@@ -102,9 +102,13 @@ func main() {
 }
 
 func runCLI(args []string) int {
+	if len(args) > 0 && args[0] == "shim" {
+		return runShim(args[1:])
+	}
+
 	opts, err := parseArgs(args)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "hive: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hive-go: %v\n", err)
 		printUsage(os.Stderr)
 		return 2
 	}
@@ -113,17 +117,17 @@ func runCLI(args []string) int {
 		return 0
 	}
 	if opts.showVersion {
-		fmt.Printf("hive %s\n", versionString())
+		fmt.Printf("hive-go %s\n", versionString())
 		return 0
 	}
 
 	resolved, err := resolveOptions(opts)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "hive: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hive-go: %v\n", err)
 		return 2
 	}
 	if len(resolved.execute) > 0 && resolved.file != "" {
-		fmt.Fprintln(os.Stderr, "hive: --execute and --file are mutually exclusive")
+		fmt.Fprintln(os.Stderr, "hive-go: --execute and --file are mutually exclusive")
 		return 2
 	}
 
@@ -250,7 +254,7 @@ func runCLI(args []string) int {
 func reportRunError(err error) int {
 	var ve *variableError
 	if errors.As(err, &ve) {
-		fmt.Fprintf(os.Stderr, "hive: %v\n", err)
+		fmt.Fprintf(os.Stderr, "hive-go: %v\n", err)
 		return 2
 	}
 	if errors.Is(err, hive.ErrCanceled) || errors.Is(err, context.Canceled) {
@@ -273,7 +277,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	}
 
 	set := getopt.New()
-	set.SetProgram("hive")
+	set.SetProgram("hive-go")
 
 	url := set.StringLong("url", 'u', "", "hive2 URL")
 	connection := set.StringLong("connection", 'c', "", "saved connection alias from beeline-site.xml")
@@ -330,7 +334,7 @@ func parseArgs(args []string) (*cliOptions, error) {
 	help := set.BoolLong("help", 'h', "print help")
 	showVersion := set.BoolLong("version", 'v', "print version")
 
-	if err := set.Getopt(append([]string{"hive"}, args...), nil); err != nil {
+	if err := set.Getopt(append([]string{"hive-go"}, args...), nil); err != nil {
 		return nil, err
 	}
 	if rest := set.Args(); len(rest) > 0 {

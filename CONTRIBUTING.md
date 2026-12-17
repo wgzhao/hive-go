@@ -38,7 +38,7 @@ Requirements:
 - Apache Thrift 0.19.0 *only* if you need to regenerate the protocol code.
 
 ```bash
-make build     # ./hive
+make build     # ./hive-go
 make test      # go vet ./... (there are no unit tests)
 make e2e       # requires a real HiveServer2, see below
 ```
@@ -51,7 +51,7 @@ not silently upgrade Go.
 ## Testing policy
 
 This project deliberately has **no unit tests**. Behavior is verified by the E2E
-suite in `cmd/hive/e2e/run.sh` against a real HiveServer2:
+suite in `cmd/hive-go/e2e/run.sh` against a real HiveServer2:
 
 1. If you are adding a feature or fixing a bug, first list the ways it can fail
    (wrong null bitmap, empty final batch, non-ASCII data, cancellation midway,
@@ -72,9 +72,9 @@ make e2e
 - Use a temporary database. The suite creates and drops one with
   `DROP DATABASE ... CASCADE`; do not point it at production.
 - `E2E_SLOW=1` adds the cancellation case.
-- `UPDATE_GOLDEN=1` rewrites `cmd/hive/e2e/golden/*.txt`. Only use it when the
+- `UPDATE_GOLDEN=1` rewrites `cmd/hive-go/e2e/golden/*.txt`. Only use it when the
   output change is intentional, and review the diff.
-- Artifacts land in `cmd/hive/e2e/artifacts/<timestamp>_<pid>/` and include
+- Artifacts land in `cmd/hive-go/e2e/artifacts/<timestamp>_<pid>/` and include
   `report.txt`, `report.json`, per-case stdout/stderr/exit, and cleanup status.
   Attach or quote the relevant artifact in the pull request.
 
@@ -102,7 +102,7 @@ A good pull request:
 - States how it was verified (E2E artifact path, server version, auth mode,
   protocol), or why E2E could not be run.
 - Includes documentation updates where behavior changed.
-- Does not commit `cmd/hive/e2e/artifacts/`, local binaries, or editor files.
+- Does not commit `cmd/hive-go/e2e/artifacts/`, local binaries, or editor files.
 
 Maintainers may ask for a narrower change or an additional E2E case. For
 security reports, follow [SECURITY.md](SECURITY.md) instead of opening a pull

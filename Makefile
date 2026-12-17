@@ -2,7 +2,7 @@ SHELL := /bin/bash
 export GOTOOLCHAIN := local
 
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
-BIN := hive
+BIN := hive-go
 LDFLAGS := -s -w -X main.version=$(VERSION)
 GO ?= go
 
@@ -11,16 +11,16 @@ GO ?= go
 all: build
 
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/hive
+	CGO_ENABLED=0 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $(BIN) ./cmd/hive-go
 
 install:
-	CGO_ENABLED=0 $(GO) install -trimpath -ldflags "$(LDFLAGS)" ./cmd/hive
+	CGO_ENABLED=0 $(GO) install -trimpath -ldflags "$(LDFLAGS)" ./cmd/hive-go
 
 vet:
-	$(GO) vet ./... ./cmd/hive/...
+	$(GO) vet ./... ./cmd/hive-go/...
 
 e2e-cli: build
-	bash cmd/hive/e2e/run.sh
+	bash cmd/hive-go/e2e/run.sh
 
 e2e-lib:
 	$(GO) test -v -race -tags=e2e ./...
@@ -43,7 +43,7 @@ assets:
 	python3 docs/generate-assets.py
 
 clean:
-	rm -f $(BIN)
+	rm -f $(BIN) hive
 	rm -rf dist
 
 release: cross
@@ -56,15 +56,15 @@ cross:
 			ext=""; [ "$$os" = "windows" ] && ext=".exe"; \
 			out="dist/$(BIN)-$(VERSION)-$$os-$$arch$$ext"; \
 			echo "building $$out"; \
-			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o "$$out" ./cmd/hive; \
+			CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o "$$out" ./cmd/hive-go; \
 		done; \
 	done
 
 help:
 	@echo "Targets:"
-	@echo "  build      build ./$(BIN) (the installed command is 'hive')"
-	@echo "  install    go install the CLI as 'hive'"
-	@echo "  vet        go vet across root library and cmd/hive submodule"
+	@echo "  build      build ./$(BIN) (the installed command is 'hive-go')"
+	@echo "  install    go install the CLI as 'hive-go'"
+	@echo "  vet        go vet across root library and cmd/hive-go submodule"
 	@echo "  e2e        run both CLI and library E2E suites (requires HIVE_ALLOW_DDL=1)"
 	@echo "  e2e-cli    run the CLI E2E suite (requires HIVE_ALLOW_DDL=1)"
 	@echo "  e2e-lib    run the Go library & database/sql driver E2E suite (requires HIVE_ALLOW_DDL=1)"

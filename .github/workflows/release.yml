@@ -4,12 +4,12 @@ on:
   push:
     tags:
       - "v*.*.*"
-      - "cmd/hive/v*.*.*"
+      - "cmd/hive-go/v*.*.*"
   workflow_dispatch:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || !startsWith(github.ref, 'refs/tags/cmd/hive/')
+    if: github.event_name == 'workflow_dispatch' || !startsWith(github.ref, 'refs/tags/cmd/hive-go/')
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -55,10 +55,10 @@ jobs:
         run: |
           set -euo pipefail
 
-          name="hive-${TAG}-${GOOS}-${GOARCH}"
+          name="hive-go-${TAG}-${GOOS}-${GOARCH}"
           mkdir -p "$name"
           go build -trimpath -ldflags "-s -w -X main.version=${TAG}" \
-            -o "$name/hive${EXT}" ./cmd/hive
+            -o "$name/hive-go${EXT}" ./cmd/hive-go
           cp README.md CHANGELOG.md LICENSE NOTICE "$name/"
 
           if [ "$ARCHIVE" = "zip" ]; then
@@ -69,16 +69,16 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: hive-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: hive-go-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
-            hive-*.tar.gz
-            hive-*.zip
+            hive-go-*.tar.gz
+            hive-go-*.zip
 
   release:
     needs: build
     # Only publish a release for root tag pushes; workflow_dispatch runs still
     # produce downloadable build artifacts.
-    if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/cmd/hive/')
+    if: startsWith(github.ref, 'refs/tags/') && !startsWith(github.ref, 'refs/tags/cmd/hive-go/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,7 +97,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum hive-*.tar.gz hive-*.zip > checksums.txt
+          sha256sum hive-go-*.tar.gz hive-go-*.zip > checksums.txt
           cat checksums.txt
 
       - name: Upload Release
@@ -105,8 +105,8 @@ jobs:
         with:
           generate_release_notes: true
           files: |
-            dist/hive-*.tar.gz
-            dist/hive-*.zip
+            dist/hive-go-*.tar.gz
+            dist/hive-go-*.zip
             dist/checksums.txt
 
       - name: Warm Go module proxy for pkg.go.dev
@@ -117,7 +117,7 @@ jobs:
           go list -m "github.com/${GITHUB_REPOSITORY}@${TAG}"
 
   index-cli-submodule:
-    if: startsWith(github.ref, 'refs/tags/cmd/hive/')
+    if: startsWith(github.ref, 'refs/tags/cmd/hive-go/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -125,10 +125,10 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Warm Go module proxy for cmd/hive submodule
+      - name: Warm Go module proxy for cmd/hive-go submodule
         working-directory: /tmp
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          ver="${TAG#cmd/hive/}"
-          go list -m "github.com/${GITHUB_REPOSITORY}/cmd/hive@${ver}"
+          ver="${TAG#cmd/hive-go/}"
+          go list -m "github.com/${GITHUB_REPOSITORY}/cmd/hive-go@${ver}"

@@ -36,9 +36,9 @@
   <img src="docs/demo.png" width="760" alt="hive-go running a SELECT query and printing a table">
 </p>
 
-本项目名为 **hive-go**，安装后的命令行程序名为 **`hive`**（与 `hdfs-go` 提供 `hdfs` 命令的设计一致）。它直接基于 Thrift `TCLIService` 协议与 HiveServer2 通信，因此运行机器上完全不需要 JVM、Hadoop 客户端库、`hive-jdbc` 或 Hive 安装环境。
+本项目与安装后的命令行程序均名为 **`hive-go`**（与 `hdfs-go`、`mongo-go` 保持统一），可与官方 Java 版 `hive` 安全共存。如需继续使用 `hive` 命令名，可使用内置的 [`hive-go shim install`](#作为-hive-命令使用兼容软链-shim) 创建软链接或配置 Shell 别名。它直接基于 Thrift `TCLIService` 协议与 HiveServer2 通信，因此运行机器上完全不需要 JVM、Hadoop 客户端库、`hive-jdbc` 或 Hive 安装环境。
 
-与 Beeline 相比，`hive` 的定位更加聚焦：连接服务、执行 SQL、流式读取结果集、支持交互式 REPL 和脚本执行，并将结果输出为表格、竖排块、Markdown 表格、CSV、TSV、DSV 或 JSON。
+与 Beeline 相比，`hive-go` 的定位更加聚焦：连接服务、执行 SQL、流式读取结果集、支持交互式 REPL 和脚本执行，并将结果输出为表格、竖排块、Markdown 表格、CSV、TSV、DSV 或 JSON。
 
 ## 核心特性
 
@@ -56,21 +56,21 @@
 需要 Go 1.22+：
 
 ```bash
-go install github.com/wgzhao/hive-go/cmd/hive@latest
+go install github.com/wgzhao/hive-go/cmd/hive-go@latest
 ```
 
 编译后的二进制文件会安装在 `$(go env GOPATH)/bin`（通常为 `~/go/bin`），如尚未加入 `PATH` 请手动添加。
 
 ### 下载预编译二进制
 
-每个 Tag 版本都会在 [Releases](https://github.com/wgzhao/hive-go/releases) 发布 `amd64` 与 `arm64` 架构的预编译包（Linux / macOS 为 `hive-<tag>-<os>-<arch>.tar.gz`，Windows 为 `.zip`）。下载对应平台压缩包解压后，将 `hive` 放入 `PATH` 即可。
+每个 Tag 版本都会在 [Releases](https://github.com/wgzhao/hive-go/releases) 发布 `amd64` 与 `arm64` 架构的预编译包（Linux / macOS 为 `hive-go-<tag>-<os>-<arch>.tar.gz`，Windows 为 `.zip`）。下载对应平台压缩包解压后，将 `hive-go` 放入 `PATH` 即可。
 
 ### 从源码构建
 
 ```bash
-make build          # 在当前目录生成 ./hive
+make build          # 在当前目录生成 ./hive-go
 # 或
-CGO_ENABLED=0 go build -trimpath -o hive ./cmd/hive
+CGO_ENABLED=0 go build -trimpath -o hive-go ./cmd/hive-go
 ```
 
 支持交叉编译：
@@ -79,9 +79,32 @@ CGO_ENABLED=0 go build -trimpath -o hive ./cmd/hive
 make cross          # 构建 linux/darwin/windows 的 amd64+arm64 版本
 ```
 
+### 作为 `hive` 命令使用（兼容软链 shim）
+
+默认二进制名为 `hive-go`，方便在已有 Java 版 `hive` 的机器上并行试用与对比，不会意外覆盖现有命令或脚本。
+
+当你希望直接以 `hive` 名称调用时，提供两种方式：
+
+- **仅在交互式终端生效（最安全，不影响后台脚本）：**
+
+  ```bash
+  alias hive=hive-go
+  ```
+
+- **软链兼容层（同时对交互终端与脚本生效）：**
+
+  ```bash
+  hive-go shim install              # 在 hive-go 同目录创建 hive 软链
+  hive-go shim install --dir ~/.local/bin
+  hive-go shim status               # 查看软链状态及 PATH 实际解析路径
+  hive-go shim uninstall            # 仅卸载由 hive-go 管理的软链
+  ```
+
+  `shim install` 默认不会覆盖已存在的普通文件或非受控软链（除非显式传入 `--force`）；即使通过 `hive` 软链调用，`hive --version` 也会明确输出 `hive-go`。
+
 ## 作为 Go 库使用
 
-`hive-go` 也可以直接作为纯 Go 库引入项目。根模块仅依赖 `github.com/apache/thrift` —— CLI 工具位于独立的 `cmd/hive` 子模块中，因此引入库时不会拉取 CLI 专属依赖（`readline`、`getopt`、`runewidth`、`term`）。
+`hive-go` 也可以直接作为纯 Go 库引入项目。根模块仅依赖 `github.com/apache/thrift` —— CLI 工具位于独立的 `cmd/hive-go` 子模块中，因此引入库时不会拉取 CLI 专属依赖（`readline`、`getopt`、`runewidth`、`term`）。
 
 ```bash
 go get github.com/wgzhao/hive-go
@@ -151,20 +174,20 @@ defer res.Close()
 
 ```bash
 # NONE 认证模式。Hive 会忽略密码内容但要求非空，客户端会自动填充 "x"。
-hive -u hive2://127.0.0.1:10000/default -n hive \
+hive-go -u hive2://127.0.0.1:10000/default -n hive \
   -e "SELECT 1 AS x, 'hello' AS s"
 
 # 启动交互式 REPL
-hive -u hive2://127.0.0.1:10000/default -n hive
+hive-go -u hive2://127.0.0.1:10000/default -n hive
 
 # 执行 SQL 脚本文件
-hive -u hive2://127.0.0.1:10000/default -n hive -f query.sql
+hive-go -u hive2://127.0.0.1:10000/default -n hive -f query.sql
 
 # 从非 TTY 标准输入读取并执行
-printf 'SELECT 1;\n' | hive -u hive2://127.0.0.1:10000/default
+printf 'SELECT 1;\n' | hive-go -u hive2://127.0.0.1:10000/default
 
 # 输出 JSON 供其他工具消费
-hive -u hive2://127.0.0.1:10000/default -n hive \
+hive-go -u hive2://127.0.0.1:10000/default -n hive \
   --output-format json -e "SELECT * FROM default.demo LIMIT 10"
 ```
 
@@ -182,7 +205,7 @@ jdbc:hive2://host:10000/default;auth=NONE
 
 | 工具 | 形态 | 纯 Go | CLI | 说明 |
 |---|---|---|---|---|
-| **hive**（本项目） | HiveServer2 TCLIService 客户端 + CLI | 是 | 是 | 无 JVM/Hadoop/CGO 依赖，专注 Hive 使用体验 |
+| **hive-go**（本项目） | HiveServer2 TCLIService 客户端 + CLI | 是 | 是 | 无 JVM/Hadoop/CGO 依赖，专注 Hive 使用体验 |
 | Apache Beeline | Java CLI | 否 | 是 | 官方参考客户端，依赖 JVM 与大量 JAR 包 |
 | `usql` + `gohive/v2` | 通用 SQL CLI + Go 驱动 | 是 | 是 | 类似 psql 的通用工具，Hive 只是其中一种驱动 |
 | `beltran/gohive/v2` | Go `database/sql` 驱动 | 是 | 否 | 仅提供驱动库，Kerberos 分支依赖 CGO |
@@ -192,7 +215,7 @@ jdbc:hive2://host:10000/default;auth=NONE
 
 ## 当前状态
 
-**当前最新版本为 v0.6.0。** 该版本将仓库重构为可导入的 Go 库：提供带 `ParseDSN` 的原生客户端 API、带类型访问器的 `Value` 以及标准 `database/sql` 驱动（`sql.Open("hive", dsn)`）；CLI 迁移至独立的 `cmd/hive` 子模块，使库用户只需依赖 `apache/thrift`。目前客户端功能完整且经过端到端验证，但仍处于 1.0 之前的演进阶段：CLI 参数和 Go API 仍可能调整，也尚未针对所有生产环境完成全面加固。版本变更详情请参阅 [更新日志](CHANGELOG.md)。
+**当前最新版本为 v0.6.0。** 该版本将仓库重构为可导入的 Go 库：提供带 `ParseDSN` 的原生客户端 API、带类型访问器的 `Value` 以及标准 `database/sql` 驱动（`sql.Open("hive", dsn)`）；CLI 迁移至独立的 `cmd/hive-go` 子模块，使库用户只需依赖 `apache/thrift`。目前客户端功能完整且经过端到端验证，但仍处于 1.0 之前的演进阶段：CLI 参数和 Go API 仍可能调整，也尚未针对所有生产环境完成全面加固。版本变更详情请参阅 [更新日志](CHANGELOG.md)。
 
 已针对真实 HiveServer2 完成端到端（E2E）验证：
 
@@ -204,7 +227,7 @@ jdbc:hive2://host:10000/default;auth=NONE
 - NULL 位图、Unicode、字段内嵌换行/制表符、DECIMAL/DATE/TIMESTAMP、ARRAY/MAP/STRUCT 文本值、协议 V6 回退以及查询取消
 - 会话属性与变量、初始化脚本、`--force`、自定义分隔符、流式表格输出、JSONL、二进制格式以及扩展 REPL 命令
 
-本项目不使用单元测试，而是通过 `cmd/hive/e2e/` 下的端到端测试套件连接真实服务端进行验证，并生成可复现的测试产物目录。
+本项目不使用单元测试，而是通过 `cmd/hive-go/e2e/` 下的端到端测试套件连接真实服务端进行验证，并生成可复现的测试产物目录。
 
 ## 认证方式
 
@@ -392,7 +415,7 @@ make e2e          # 或 make e2e-cli / make e2e-lib
 
 GitHub 的 `Tests` 工作流会在 Runner 上启动官方 `apache/hive:4.0.1` 镜像（内嵌 Derby metastore、`NONE` 认证、本地 MR 引擎）并运行同一套 E2E 测试，每个用例的产物都会作为工作流附件上传。由于托管 Runner 无法访问私有验证环境，针对其他服务端的测试需手动或在自托管 Runner 上运行。
 
-测试产物写入 `cmd/hive/e2e/artifacts/<UTC timestamp>_<pid>/`：
+测试产物写入 `cmd/hive-go/e2e/artifacts/<UTC timestamp>_<pid>/`：
 
 ```
 env.txt            host/port/auth/user/version（不含密码）
