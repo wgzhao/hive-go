@@ -84,6 +84,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -100,10 +102,45 @@ jobs:
           sha256sum hive-go-*.tar.gz hive-go-*.zip > checksums.txt
           cat checksums.txt
 
+      - name: Extract Release Notes from CHANGELOG.md
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ver="${TAG#v}"
+
+          awk -v ver="## [${ver}]" '
+            index($0, ver) == 1 { in_sec = 1; next }
+            in_sec && (/^## \[/ || /^\[.*\]: /) { exit }
+            in_sec { print }
+          ' CHANGELOG.md > release_notes.md
+
+          if [ ! -s release_notes.md ]; then
+            echo "Release ${TAG}" > release_notes.md
+          fi
+
+          prev_tag="$(git tag -l 'v*' --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)"
+          {
+            echo ""
+            echo "### Install"
+            echo ""
+            echo "- **Homebrew:** \`brew install wgzhao/tap/hive-go\` (or \`brew upgrade hive-go\`)"
+            echo "- **Go:** \`go install github.com/${GITHUB_REPOSITORY}/cmd/hive-go@${TAG}\`"
+            echo "- **Prebuilt binaries:** Download the archive for your platform below and verify with \`sha256sum -c --ignore-missing checksums.txt\`."
+            echo ""
+            if [ -n "${prev_tag}" ]; then
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/compare/${prev_tag}...${TAG}"
+            else
+              echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/commits/${TAG}"
+            fi
+          } >> release_notes.md
+
+          cat release_notes.md
+
       - name: Upload Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          body_path: release_notes.md
           files: |
             dist/hive-go-*.tar.gz
             dist/hive-go-*.zip
