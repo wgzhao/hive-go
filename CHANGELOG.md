@@ -5,6 +5,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-22
+
 ### Added
 
 - Offline `hive-go help [topic]` subcommand that prints the command overview or
@@ -35,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   codes.
 - Tab completion for `!help`/`!h`/`!?`/`help` topic names and `!hints`, plus an
   `Interactive help:` section in `hive-go --help`.
+- Linux `.deb` and `.rpm` packages (`amd64` and `arm64`) built with nFPM
+  (`nfpm.yaml`), attached to GitHub Releases with SHA-256 checksums, and
+  published to Gemfury.
+- Detailed bilingual documentation guides under `docs/` (`configuration`,
+  `repl-and-help`, `scripts-and-output`, `go-library`, `development`).
 
 ### Changed
 
@@ -43,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   line when a close command exists.
 - Interactive REPL startup replaces the repeated single-line hint with the
   one-time first-run `!hints` checklist.
+- Streamlined `README.md` and `README.zh-CN.md` to highlight core advantages
+  over the official `hive`/Beeline CLI, quick start, and links to `docs/`.
 
 ## [0.7.0] - 2026-12-17
 
@@ -290,7 +299,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/wgzhao/hive-go/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/wgzhao/hive-go/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/wgzhao/hive-go/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/wgzhao/hive-go/compare/v0.4.0...v0.5.0
