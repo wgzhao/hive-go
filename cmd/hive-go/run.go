@@ -103,9 +103,12 @@ func (s *replState) runScriptWithOpts(ctx context.Context, script string, force,
 			continue
 		}
 		if pending.Len() == 0 {
-			if topic, ok := parseBareHelp(trimmed, s.delimiter); ok {
+			if topic, ok, err := parseBareHelp(trimmed, s.delimiter); ok {
 				executed = true
-				if err := s.handleHelp(topic); err != nil {
+				if err == nil {
+					err = s.handleHelp(topic)
+				}
+				if err != nil {
 					if handleError(err) {
 						return false, err
 					}

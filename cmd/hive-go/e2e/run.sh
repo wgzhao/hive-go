@@ -1029,6 +1029,8 @@ if run_case help_cli_usage 0 \
   hcdir="$ARTIFACTS/cases/help_cli_usage"
   if grep -Fq 'hive-go help [topic]' "$ARTIFACTS/cli_help.txt" &&
      grep -q '^Interactive help:' "$ARTIFACTS/cli_help.txt" &&
+     grep -Fq '!hints' "$ARTIFACTS/cli_help.txt" &&
+     grep -Fq 'help("topic")' "$ARTIFACTS/cli_help.txt" &&
      grep -Fq 'Topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/cli_help.txt" &&
      check_help_format "$ARTIFACTS/cli_help.txt" 0 2>>"$hcdir/failure" &&
      ! grep -q 'Interactive help:' "$ARTIFACTS/shim_help.txt"; then
@@ -1040,16 +1042,16 @@ if run_case help_cli_usage 0 \
 fi
 
 if run_case help_overview 0 \
-  "hive_cmd -S -e '!help' > '$ARTIFACTS/help_ov_out1' 2> '$ARTIFACTS/help_ov_1' && hive_cmd -S -e '!H' > '$ARTIFACTS/help_ov_out2' 2> '$ARTIFACTS/help_ov_2' && hive_cmd -S -e '!?' > '$ARTIFACTS/help_ov_out3' 2> '$ARTIFACTS/help_ov_3' && hive_cmd -S -e 'HELP' > '$ARTIFACTS/help_ov_out4' 2> '$ARTIFACTS/help_ov_4' && hive_cmd -S -e 'help;' > '$ARTIFACTS/help_ov_out5' 2> '$ARTIFACTS/help_ov_5'"; then
+  "hive_cmd -S -e '!help' > '$ARTIFACTS/help_ov_out1' 2> '$ARTIFACTS/help_ov_1' && hive_cmd -S -e '!H' > '$ARTIFACTS/help_ov_out2' 2> '$ARTIFACTS/help_ov_2' && hive_cmd -S -e '!?' > '$ARTIFACTS/help_ov_out3' 2> '$ARTIFACTS/help_ov_3' && hive_cmd -S -e 'HELP' > '$ARTIFACTS/help_ov_out4' 2> '$ARTIFACTS/help_ov_4' && hive_cmd -S -e 'help;' > '$ARTIFACTS/help_ov_out5' 2> '$ARTIFACTS/help_ov_5' && hive_cmd -S -e 'help()' > '$ARTIFACTS/help_ov_out6' 2> '$ARTIFACTS/help_ov_6' && hive_cmd -S -e 'HELP();' > '$ARTIFACTS/help_ov_out7' 2> '$ARTIFACTS/help_ov_7'"; then
   hodir="$ARTIFACTS/cases/help_overview"
   ho_ok=1
-  for n in 1 2 3 4 5; do
+  for n in 1 2 3 4 5 6 7; do
     if [ -s "$ARTIFACTS/help_ov_out$n" ]; then
       printf 'help_ov_out%d was not empty\n' "$n" >> "$hodir/failure"
       ho_ok=0
     fi
   done
-  for n in 2 3 4 5; do
+  for n in 2 3 4 5 6 7; do
     if ! diff -u "$ARTIFACTS/help_ov_1" "$ARTIFACTS/help_ov_$n" >> "$hodir/failure"; then
       ho_ok=0
     fi
@@ -1061,8 +1063,8 @@ if run_case help_overview 0 \
     '!schemas' '!tables' '!describe' '!columns' '!rehash' '!dbinfo' \
     '!connect' '!reconnect' '!outputformat' '!record' '!script' \
     '!set' '!delimiter' '!fetchsize' '!verbose' '!timing' '!logs' '!progress' \
-    '!run' '!source' '!history' '!reset' '!sh' '!help' '!h' '!?' \
-    '!quit' '!q' '!exit' \
+    '!run' '!source' '!history' '!hints' '!reset' '!sh' '!help' '!h' '!?' \
+    '!quit' '!q' '!exit' 'help("t")' \
     'Help topics:' 'More help:' \
     'connect' 'describe' 'output' 'script' 'set' 'shell' 'sql'; do
     if ! grep -Fq -- "$token" "$ARTIFACTS/help_ov_1"; then
@@ -1078,7 +1080,7 @@ if run_case help_overview 0 \
 fi
 
 if run_case help_topics 0 \
-  "for t in connect describe output script set shell sql; do hive_cmd -S -e \"!help \$t\" > '$ARTIFACTS/help_topic_out_'\$t 2> '$ARTIFACTS/help_topic_'\$t || exit 1; done && hive_cmd -S -e 'help connect;' > '$ARTIFACTS/help_topic_bare_out' 2> '$ARTIFACTS/help_topic_bare_connect' && hive_cmd -S -e 'HELP CONNECT;' > '$ARTIFACTS/help_topic_upper_out' 2> '$ARTIFACTS/help_topic_upper_connect' && hive_cmd -S -e '!? CONNECT' > '$ARTIFACTS/help_topic_bangq_out' 2> '$ARTIFACTS/help_topic_bangq_connect'"; then
+  "for t in connect describe output script set shell sql; do hive_cmd -S -e \"!help \$t\" > '$ARTIFACTS/help_topic_out_'\$t 2> '$ARTIFACTS/help_topic_'\$t || exit 1; done && hive_cmd -S -e 'help connect;' > '$ARTIFACTS/help_topic_bare_out' 2> '$ARTIFACTS/help_topic_bare_connect' && hive_cmd -S -e 'HELP CONNECT;' > '$ARTIFACTS/help_topic_upper_out' 2> '$ARTIFACTS/help_topic_upper_connect' && hive_cmd -S -e '!? CONNECT' > '$ARTIFACTS/help_topic_bangq_out' 2> '$ARTIFACTS/help_topic_bangq_connect' && hive_cmd -S -e 'help(\"sql\")' > '$ARTIFACTS/help_topic_call_dq_out' 2> '$ARTIFACTS/help_topic_call_dq_sql' && hive_cmd -S -e \"help('sql');\" > '$ARTIFACTS/help_topic_call_sq_out' 2> '$ARTIFACTS/help_topic_call_sq_sql' && hive_cmd -S -e 'HELP(\"SQL\");' > '$ARTIFACTS/help_topic_call_up_out' 2> '$ARTIFACTS/help_topic_call_up_sql'"; then
   htdir="$ARTIFACTS/cases/help_topics"
   ht_ok=1
   for t in connect describe output script set shell sql; do
@@ -1099,9 +1101,15 @@ if run_case help_topics 0 \
   if [ -s "$ARTIFACTS/help_topic_bare_out" ] ||
      [ -s "$ARTIFACTS/help_topic_upper_out" ] ||
      [ -s "$ARTIFACTS/help_topic_bangq_out" ] ||
+     [ -s "$ARTIFACTS/help_topic_call_dq_out" ] ||
+     [ -s "$ARTIFACTS/help_topic_call_sq_out" ] ||
+     [ -s "$ARTIFACTS/help_topic_call_up_out" ] ||
      ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_bare_connect" >> "$htdir/failure" ||
      ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_upper_connect" >> "$htdir/failure" ||
-     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_bangq_connect" >> "$htdir/failure"; then
+     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_bangq_connect" >> "$htdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_sql" "$ARTIFACTS/help_topic_call_dq_sql" >> "$htdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_sql" "$ARTIFACTS/help_topic_call_sq_sql" >> "$htdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_sql" "$ARTIFACTS/help_topic_call_up_sql" >> "$htdir/failure"; then
     ht_ok=0
   fi
   if [ "$ht_ok" = 1 ]; then
@@ -1141,12 +1149,17 @@ if run_case help_offline_subcommand 0 \
 fi
 
 if run_case help_offline_errors 0 \
-  "HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help no_such_topic > '$ARTIFACTS/help_off_unk.out' 2> '$ARTIFACTS/help_off_unk.err'; rc1=\$?; HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help connect extra > '$ARTIFACTS/help_off_extra.out' 2> '$ARTIFACTS/help_off_extra.err'; rc2=\$?; [ \"\$rc1\" = 2 ] && [ \"\$rc2\" = 2 ]"; then
+  "HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help no_such_topic > '$ARTIFACTS/help_off_unk.out' 2> '$ARTIFACTS/help_off_unk.err'; rc1=\$?; HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help connect extra > '$ARTIFACTS/help_off_extra.out' 2> '$ARTIFACTS/help_off_extra.err'; rc2=\$?; HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help conenct > '$ARTIFACTS/help_off_typo.out' 2> '$ARTIFACTS/help_off_typo.err'; rc3=\$?; [ \"\$rc1\" = 2 ] && [ \"\$rc2\" = 2 ] && [ \"\$rc3\" = 2 ]"; then
   hoedir="$ARTIFACTS/cases/help_offline_errors"
   if [ ! -s "$ARTIFACTS/help_off_unk.out" ] &&
      [ ! -s "$ARTIFACTS/help_off_extra.out" ] &&
+     [ ! -s "$ARTIFACTS/help_off_typo.out" ] &&
      grep -Fq 'unknown help topic "no_such_topic"' "$ARTIFACTS/help_off_unk.err" &&
+     ! grep -Fq 'Did you mean' "$ARTIFACTS/help_off_unk.err" &&
      grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/help_off_unk.err" &&
+     grep -Fq 'unknown help topic "conenct"' "$ARTIFACTS/help_off_typo.err" &&
+     grep -Fq 'Did you mean connect?' "$ARTIFACTS/help_off_typo.err" &&
+     grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/help_off_typo.err" &&
      grep -Fq 'unexpected argument' "$ARTIFACTS/help_off_extra.err"; then
     record help_offline_errors PASS 0
   else
@@ -1159,6 +1172,7 @@ if run_case help_unknown_topic 1 "hive_cmd -e '!help no_such_topic'"; then
   hutdir="$ARTIFACTS/cases/help_unknown_topic"
   if [ ! -s "$hutdir/stdout" ] &&
      grep -Fq 'unknown help topic "no_such_topic"' "$hutdir/stderr" &&
+     ! grep -Fq 'Did you mean' "$hutdir/stderr" &&
      grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$hutdir/stderr"; then
     record help_unknown_topic PASS 1
   else
@@ -1189,11 +1203,125 @@ fi
 if run_case help_unknown_command 1 "hive_cmd -e '!no_such_cmd'"; then
   hucdir="$ARTIFACTS/cases/help_unknown_command"
   if [ ! -s "$hucdir/stdout" ] &&
-     grep -Fq 'unknown command "!no_such_cmd" (try !help for all commands, or !help <topic>)' "$hucdir/stderr"; then
+     grep -Fq 'unknown command "!no_such_cmd" (try !help for all commands, or !help <topic>)' "$hucdir/stderr" &&
+     ! grep -Fq 'Did you mean' "$hucdir/stderr"; then
     record help_unknown_command PASS 1
   else
     printf 'unexpected help_unknown_command output\n' >> "$hucdir/failure"
     record help_unknown_command FAIL 1
+  fi
+fi
+
+# Help v2: spell suggestions for unknown ! commands and help topics (including
+# case-insensitivity, tie-breaking, and --force aggregation).
+cat > "$ARTIFACTS/sql/help_spell_force.sql" <<'SQL'
+!histroy
+!HISTROY
+!qut
+!help conenct
+!help st
+SELECT 123 AS after_spell;
+SQL
+if run_case help_spell_suggestions 1 \
+  "hive_cmd --force --output-format csv --no-header -f '$ARTIFACTS/sql/help_spell_force.sql'"; then
+  hssdir="$ARTIFACTS/cases/help_spell_suggestions"
+  if [ "$(cat "$hssdir/stdout")" = "123" ] &&
+     grep -Fq 'unknown command "!histroy" (try !help for all commands, or !help <topic>)' "$hssdir/stderr" &&
+     grep -Fq 'unknown command "!HISTROY" (try !help for all commands, or !help <topic>)' "$hssdir/stderr" &&
+     [ "$(grep -Fc 'Did you mean !history?' "$hssdir/stderr")" = "2" ] &&
+     grep -Fq 'Did you mean !quit?' "$hssdir/stderr" &&
+     grep -Fq 'unknown help topic "conenct"' "$hssdir/stderr" &&
+     grep -Fq 'Did you mean connect?' "$hssdir/stderr" &&
+     grep -Fq 'unknown help topic "st"' "$hssdir/stderr" &&
+     grep -Fq 'Did you mean set?' "$hssdir/stderr"; then
+    record help_spell_suggestions PASS 1
+  else
+    printf 'unexpected help_spell_suggestions output\n' >> "$hssdir/failure"
+    record help_spell_suggestions FAIL 1
+  fi
+fi
+
+# Help v2: local meta-command validation errors attach a one-line Hint pointer
+# to the matching topic, preserve exit code 1 and --force semantics, and never
+# alter HiveServer2 SQL errors.
+cat > "$ARTIFACTS/sql/help_error_hints.sql" <<'SQL'
+!outputformat bad
+!outputformat
+!set foo 1
+!set fetchsize 0
+!connect @nope
+!connect
+!describe
+!run
+!sh
+!hints extra
+SELECT * FROM no_such_table_hint_e2e;
+SELECT 99 AS after_hints_err;
+SQL
+if run_case help_error_hints 1 \
+  "hive_cmd --force --output-format csv --no-header -f '$ARTIFACTS/sql/help_error_hints.sql'"; then
+  hehdir="$ARTIFACTS/cases/help_error_hints"
+  if [ "$(cat "$hehdir/stdout")" = "99" ] &&
+     grep -Fq 'unsupported output format "bad"' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help output ' "$hehdir/stderr" &&
+     grep -Fq 'unknown setting "foo"' "$hehdir/stderr" &&
+     grep -Fq 'fetchsize must be a positive integer' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help set ' "$hehdir/stderr" &&
+     grep -Fq 'unknown connection alias "nope"' "$hehdir/stderr" &&
+     grep -Fq 'usage: !connect <url|@alias> [user] [pass]' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help connect ' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help describe ' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help script ' "$hehdir/stderr" &&
+     grep -Fq 'Hint: run !help shell ' "$hehdir/stderr" &&
+     grep -Fq 'Table not found' "$hehdir/stderr" &&
+     ! grep -A1 'Table not found' "$hehdir/stderr" | grep -Fq 'Hint: run !help'; then
+    record help_error_hints PASS 1
+  else
+    printf 'unexpected help_error_hints output\n' >> "$hehdir/failure"
+    record help_error_hints FAIL 1
+  fi
+fi
+
+# Help v2: malformed help(...) calls fail locally with usage + !help hint and
+# are never sent as SQL to HiveServer2.
+cat > "$ARTIFACTS/sql/help_call_bad.sql" <<'SQL'
+help("a","b")
+help("sql
+help('sql")
+help(sql)
+help("")
+SELECT 88 AS after_bad_help_call;
+SQL
+if run_case help_call_errors 1 \
+  "hive_cmd --force --output-format csv --no-header -f '$ARTIFACTS/sql/help_call_bad.sql'"; then
+  hcedir="$ARTIFACTS/cases/help_call_errors"
+  if [ "$(cat "$hcedir/stdout")" = "88" ] &&
+     [ "$(grep -Fc 'usage: help() or help("<topic>")' "$hcedir/stderr")" = "5" ] &&
+     [ "$(grep -Fc 'Hint: run !help for all commands and topics.' "$hcedir/stderr")" = "5" ] &&
+     ! grep -qi 'ParseException\|SemanticException\|sqlState=' "$hcedir/stderr"; then
+    record help_call_errors PASS 1
+  else
+    printf 'unexpected help_call_errors output\n' >> "$hcedir/failure"
+    record help_call_errors FAIL 1
+  fi
+fi
+
+# Help v2: !hints command works in script mode (even with -S), writes to stderr
+# only, stays within <= 8 lines and 80 columns with no control chars.
+if run_case help_hints_cmd 0 "hive_cmd -S -e '!hints'"; then
+  hhdir="$ARTIFACTS/cases/help_hints_cmd"
+  if [ ! -s "$hhdir/stdout" ] &&
+     check_help_format "$hhdir/stderr" 8 2>>"$hhdir/failure" &&
+     grep -Fq 'Next steps:' "$hhdir/stderr" &&
+     grep -Fq '!help [topic]' "$hhdir/stderr" &&
+     grep -Fq 'SELECT 1;' "$hhdir/stderr" &&
+     grep -Fq '!tables / !describe' "$hhdir/stderr" &&
+     grep -Fq '!outputformat' "$hhdir/stderr" &&
+     grep -Fq '!help script' "$hhdir/stderr"; then
+    record help_hints_cmd PASS 0
+  else
+    printf 'unexpected help_hints_cmd output\n' >> "$hhdir/failure"
+    record help_hints_cmd FAIL 0
   fi
 fi
 
@@ -1205,13 +1333,17 @@ help
 SELECT
 /*
 help
+help("sql")
 */
 1 AS n;
+SELECT
+  'help("sql")'
+AS s;
 SQL
 if run_case help_multiline_sql 0 \
   "hive_cmd -S --output-format csv -f '$ARTIFACTS/sql/help_multiline.sql'"; then
   hmdir="$ARTIFACTS/cases/help_multiline_sql"
-  if [ "$(cat "$hmdir/stdout")" = "$(printf 'help\nok\nn\n1')" ] &&
+  if [ "$(cat "$hmdir/stdout")" = "$(printf 'help\nok\nn\n1\ns\n"help(""sql"")"')" ] &&
      [ ! -s "$hmdir/stderr" ]; then
     record help_multiline_sql PASS 0
   else
@@ -1225,7 +1357,9 @@ cat > "$ARTIFACTS/sql/help_isolation.in" <<EOF
 !script $ARTIFACTS/help_script.sql
 !help
 !help connect
+!hints
 help output;
+help("sql");
 SELECT 77 AS isolated_val;
 !record off
 !script off
@@ -1238,8 +1372,9 @@ if run_case help_isolation 0 \
      [ "$(cat "$ARTIFACTS/help_script.sql")" = "SELECT 77 AS isolated_val;" ] &&
      grep -Fq 'Help: connect' "$hidir/stderr" &&
      grep -Fq 'Help: output' "$hidir/stderr" &&
-     grep -Fq 'More help:' "$hidir/stderr" &&
-     ! grep -Fq 'Type !help for commands' "$hidir/stderr"; then
+     grep -Fq 'Help: sql' "$hidir/stderr" &&
+     grep -Fq 'Next steps:' "$hidir/stderr" &&
+     grep -Fq 'More help:' "$hidir/stderr"; then
     record help_isolation PASS 0
   else
     printf 'unexpected help_isolation output/record/script\n' >> "$hidir/failure"
@@ -1247,7 +1382,7 @@ if run_case help_isolation 0 \
   fi
 fi
 
-# Help works after a query error and preserves current DB, settings, and session.
+# Help and !hints work after a query error and preserve current DB, settings, and session.
 cat > "$ARTIFACTS/sql/help_after_error.sql" <<EOF
 USE \`$DB\`;
 !set outputformat csv
@@ -1256,6 +1391,7 @@ USE \`$DB\`;
 SELECT * FROM no_such_table_help_e2e;
 !help
 !help sql
+!hints
 help connect;
 SELECT current_database() AS db, CAST(NULL AS STRING) AS n;
 !set
@@ -1267,6 +1403,7 @@ if run_case help_after_error_and_state 1 \
      grep -Fq 'Table not found' "$haedir/stderr" &&
      grep -Fq 'Help: sql' "$haedir/stderr" &&
      grep -Fq 'Help: connect' "$haedir/stderr" &&
+     grep -Fq 'Next steps:' "$haedir/stderr" &&
      grep -Fq 'outputformat = csv' "$haedir/stderr" &&
      grep -Fq 'timing = true' "$haedir/stderr" &&
      grep -Fq 'nullstring = EMPTY' "$haedir/stderr"; then
@@ -1277,18 +1414,53 @@ if run_case help_after_error_and_state 1 \
   fi
 fi
 
-# Interactive REPL startup hint, -S suppression, history isolation, Tab completion, and recovery.
+# Interactive REPL first-run onboarding (!hints), marker persistence/permissions,
+# -S suppression, unwritable config degradation, history isolation, Tab completion,
+# and spell suggestions / help() in REPL.
 if command -v python3 >/dev/null 2>&1; then
   cat > "$ARTIFACTS/repl_help_pty.py" <<'PY'
-import fcntl, os, pty, select, struct, subprocess, sys, termios, time
+import fcntl, os, pty, select, stat, struct, subprocess, sys, termios, time, unicodedata
 
-bin_path, host, port, user, auth, hist_file = sys.argv[1:7]
+bin_path, host, port, user, auth, hist_file, pty_home = sys.argv[1:8]
 base_cmd = [
     bin_path, "--no-hiverc", "--color", "never",
     "-u", f"hive2://{host}:{port}/default", "-n", user, "--auth", auth,
 ]
 
-def run_session(extra_args, interactions):
+def config_base_for(home):
+    if sys.platform == "darwin":
+        return os.path.join(home, "Library", "Application Support")
+    return os.path.join(home, ".config")
+
+def marker_path_for(home):
+    return os.path.join(config_base_for(home), "hive-go", "seen-hints")
+
+def env_for(home):
+    env = os.environ.copy()
+    env["HOME"] = home
+    env.pop("XDG_CONFIG_HOME", None)
+    return env
+
+def check_hints_block(text):
+    start = text.index("Next steps:")
+    lines = text[start:].splitlines()
+    # Extract the checklist lines up to the first non-indented line after "Next steps:"
+    block = [lines[0]]
+    for ln in lines[1:]:
+        if ln.startswith("  "):
+            block.append(ln)
+        else:
+            break
+    assert 1 < len(block) <= 8, f"hints block line count out of range: {len(block)} {block!r}"
+    for idx, ln in enumerate(block, 1):
+        w = 0
+        for ch in ln:
+            cp = ord(ch)
+            assert cp >= 0x20 and cp != 0x7F, f"control char in hints line {idx}: {ln!r}"
+            w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+        assert w <= 80, f"hints line {idx} exceeds 80 cols ({w}): {ln!r}"
+
+def run_session(home, extra_args, interactions):
     master, slave = pty.openpty()
     # Set a real terminal window size so readline enables Tab completion
     # (chzyer/readline disables OnComplete when terminal width == 0).
@@ -1296,6 +1468,7 @@ def run_session(extra_args, interactions):
     proc = subprocess.Popen(
         base_cmd + extra_args,
         stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+        env=env_for(home),
         close_fds=True,
     )
     os.close(slave)
@@ -1353,26 +1526,87 @@ def run_session(extra_args, interactions):
             proc.kill()
             proc.wait()
 
-code, out, err = run_session(["--history-file", hist_file], [
+os.makedirs(pty_home, exist_ok=True)
+marker = marker_path_for(pty_home)
+
+# 1. Non-interactive modes (-e, offline help) must neither show onboarding nor consume state.
+r_exec = subprocess.run(base_cmd + ["-e", "SELECT 1"], env=env_for(pty_home), capture_output=True, text=True)
+assert r_exec.returncode == 0 and "Next steps:" not in r_exec.stderr
+r_help = subprocess.run([bin_path, "help"], env=env_for(pty_home), capture_output=True, text=True)
+assert r_help.returncode == 0
+assert not os.path.exists(marker), f"non-interactive mode created marker: {marker}"
+
+# 2. -S/--silent REPL suppresses first-run hints and does NOT write marker,
+#    while explicit !hints still prints to stderr without writing marker.
+code_s, _, err_s = run_session(pty_home, ["-S", "--no-history"], [([b"!quit\n"], None)])
+assert code_s == 0, f"silent REPL expected exit 0, got {code_s}"
+assert "Next steps:" not in err_s, f"silent REPL printed startup hints: {err_s!r}"
+assert not os.path.exists(marker), f"silent REPL created marker: {marker}"
+
+code_sh, _, err_sh = run_session(pty_home, ["-S", "--no-history"], [
+    ([b"!hints\n"], lambda o, e: b"Next steps:" in e),
+    ([b"!quit\n"], None),
+])
+assert code_sh == 0
+assert "Next steps:" in err_sh
+check_hints_block(err_sh)
+assert not os.path.exists(marker), f"explicit !hints in -S REPL created marker: {marker}"
+
+# 3. First interactive TTY REPL shows onboarding once, creates 0700 dir + 0600 file,
+#    and supports Tab completion (!hin -> !hints, !help conn, help ou), help(), and suggestions.
+code, out, err = run_session(pty_home, ["--history-file", hist_file], [
+    ([b"!hin\t", b"\n"], lambda o, e: e.count(b"Next steps:") >= 2),
     ([b"!help conn\t", b"\n"], lambda o, e: b"Help: connect" in e and e.count(b"Related:") >= 1),
     ([b"help ou\t", b"\n"], lambda o, e: b"Help: output" in e and e.count(b"Related:") >= 2),
-    ([b"help zzz\t", b"\x15", b"!help no_such_topic\n"], lambda o, e: b"Available topics:" in e),
+    ([b'help("sql");\n'], lambda o, e: b"Help: sql" in e and e.count(b"Related:") >= 3),
+    ([b'help("a","b")\n'], lambda o, e: b'usage: help() or help("<topic>")' in e),
+    ([b"!histroy\n"], lambda o, e: b"Did you mean !history?" in e),
+    ([b"help zzz\t", b"\x15", b"!help conenct\n"], lambda o, e: b"Did you mean connect?" in e and b"Available topics:" in e),
     ([b"!quit\n"], None),
 ])
 assert code == 0, f"expected exit 0, got {code}: err={err!r}"
-assert "Type !help for commands, !help <topic> for details." in err, f"missing startup hint: {err!r}"
+assert err.count("Next steps:") == 2, f"expected startup + !hints = 2 checklists, got: {err!r}"
+check_hints_block(err)
 assert "Help: connect" in err, f"Tab completion for !help failed: err={err!r} out={out!r}"
 assert "Help: output" in err, f"Tab completion for help failed: err={err!r} out={out!r}"
-assert 'unknown help topic "no_such_topic"' in err, f"missing unknown topic err: {err!r}"
+assert "Help: sql" in err, f"help(\"sql\") failed: err={err!r}"
+assert "Did you mean !history?" in err, f"missing command suggestion: {err!r}"
+assert "Did you mean connect?" in err, f"missing topic suggestion: {err!r}"
 hist_text = open(hist_file, "r", encoding="utf-8").read() if os.path.exists(hist_file) else ""
-assert "Type !help for commands" not in hist_text, f"startup hint leaked into history: {hist_text!r}"
+assert "Next steps:" not in hist_text, f"startup hints leaked into history: {hist_text!r}"
 
-code_s, _, err_s = run_session(["-S", "--no-history"], [([b"!quit\n"], None)])
-assert code_s == 0, f"silent REPL expected exit 0, got {code_s}"
-assert "Type !help for commands" not in err_s, f"silent REPL printed startup hint: {err_s!r}"
+assert os.path.exists(marker), f"first REPL did not create marker: {marker}"
+dir_mode = stat.S_IMODE(os.stat(os.path.dirname(marker)).st_mode)
+file_mode = stat.S_IMODE(os.stat(marker).st_mode)
+assert dir_mode == 0o700, f"expected marker dir mode 0700, got {oct(dir_mode)}"
+assert file_mode == 0o600, f"expected marker file mode 0600, got {oct(file_mode)}"
+
+# 4. Second interactive TTY REPL stays quiet (no onboarding checklist).
+code_2, _, err_2 = run_session(pty_home, ["--no-history"], [([b"!quit\n"], None)])
+assert code_2 == 0, f"second REPL expected exit 0, got {code_2}"
+assert "Next steps:" not in err_2, f"second REPL repeated startup hints: {err_2!r}"
+
+# 5. Deleting the marker file restores first-run onboarding and recreates marker.
+os.remove(marker)
+code_3, _, err_3 = run_session(pty_home, ["--no-history"], [([b"!quit\n"], None)])
+assert code_3 == 0, f"third REPL expected exit 0, got {code_3}"
+assert "Next steps:" in err_3, f"deleting marker did not restore hints: {err_3!r}"
+assert os.path.exists(marker), f"marker not recreated after deletion: {marker}"
+assert stat.S_IMODE(os.stat(marker).st_mode) == 0o600
+
+# 6. Unwritable config location degrades silently to showing hints once without blocking startup.
+ro_home = pty_home + "_unwritable"
+ro_base = config_base_for(ro_home)
+os.makedirs(ro_base, exist_ok=True)
+# Create a regular file where the hive-go directory would be so MkdirAll fails even as root.
+with open(os.path.join(ro_base, "hive-go"), "w", encoding="utf-8") as f:
+    f.write("block")
+code_ro, _, err_ro = run_session(ro_home, ["--no-history"], [([b"!quit\n"], None)])
+assert code_ro == 0, f"unwritable config blocked startup (exit {code_ro}): {err_ro!r}"
+assert "Next steps:" in err_ro, f"unwritable config did not show hints: {err_ro!r}"
 PY
   if run_case help_repl_pty 0 \
-    "HOME='$ARTIFACTS/empty-home' python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history'"; then
+    "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history' '$ARTIFACTS/pty-home'"; then
     record help_repl_pty PASS 0
   fi
 else

@@ -463,8 +463,10 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 ## REPL
 
 Prompt: `hive-go (database)> `; continuation lines use `      -> `.
-When starting an interactive REPL (without `-S/--silent`), `hive-go` prints a
-one-line hint on stderr: `Type !help for commands, !help <topic> for details.`
+On the first interactive TTY REPL startup (without `-S/--silent`), `hive-go`
+prints a short "Next steps:" quick-start checklist on stderr and records a
+marker at `<user-config-dir>/hive-go/seen-hints` so later sessions stay quiet
+(run `!hints` anytime to repeat it, or delete the marker to re-enable it).
 History defaults to `~/.hive-go_history` (use `--no-history` to disable).
 Tab auto-completion covers Hive SQL keywords, `!` meta commands, `!help`/`help`
 topics, `!set` keys/values, saved `@alias` connections, and lazily cached
@@ -481,10 +483,14 @@ affects batch output, the history file, or the SQL sent to the server.
   command overview or a topic to stdout without connecting to HiveServer2 or
   loading `.hiverc`/init files (unknown topics or extra arguments write to
   stderr and exit 2). Use `hive-go --help` for CLI flag reference.
-- **In a session (REPL or scripts):** run `!help`, `!h`, `!?`, or bare `help`
-  (case-insensitive; bare `help [topic]` accepts an optional trailing `;` and
-  is only recognized when the SQL buffer is empty) to print the same grouped
-  overview or topic help to stderr without sending any HiveServer2 queries:
+- **In a session (REPL or scripts):** run `!help`, `!h`, `!?`, bare `help`, or
+  `help()` / `help("topic")` / `help('topic')` (case-insensitive; bare and
+  call forms accept an optional trailing `;` and are only recognized when the
+  SQL buffer is empty) to print the same grouped overview or topic help to
+  stderr without sending any HiveServer2 queries. Run `!hints` at any time to
+  repeat the short quick-start checklist. Mistyped `!` commands and help topics
+  suggest the closest match (`Did you mean ...?`), and local meta-command
+  validation errors include a one-line `Hint: run !help <topic> ...` pointer:
 
 - `connect` — connection URLs, auth/transport/TLS, `-c` aliases, `!connect`, `!reconnect`, `!dbinfo`, password precedence
 - `describe` — `!schemas`, `!tables [pattern]`, `!describe`/`!columns`, `!rehash`, `!dbinfo`
@@ -513,6 +519,7 @@ Meta commands:
 !delimiter STR                   set the statement delimiter (default ;)
 !run <file>                      execute a script (alias: !source)
 !history                         show command history
+!hints                           show the quick-start next-steps checklist
 !record [file|off]               record result output to a file
 !script [file|off]               record executed SQL statements to a file
 !reset                           clear the current multi-line SQL buffer
@@ -536,7 +543,7 @@ Meta commands:
 !timing [on|off]
 !logs [on|off]
 !progress [on|off]
-!help [topic]                    show overview or topic help (aliases: !h, !?; also help [topic])
+!help [topic]                    show overview or topic help (aliases: !h, !?; also help [topic] / help("topic"))
 !quit                            exit (aliases: !q, !exit; also quit;/exit;)
 ```
 
