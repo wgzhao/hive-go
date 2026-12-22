@@ -20,36 +20,6 @@ var sortedHiveKeywords = func() []string {
 	return out
 }()
 
-var metaCommands = []string{
-	"!columns",
-	"!connect",
-	"!dbinfo",
-	"!delimiter",
-	"!describe",
-	"!exit",
-	"!fetchsize",
-	"!help",
-	"!history",
-	"!logs",
-	"!outputformat",
-	"!progress",
-	"!q",
-	"!quit",
-	"!reconnect",
-	"!record",
-	"!rehash",
-	"!reset",
-	"!run",
-	"!schemas",
-	"!script",
-	"!set",
-	"!sh",
-	"!source",
-	"!tables",
-	"!timing",
-	"!verbose",
-}
-
 var setOptionKeys = []string{
 	"binaryformat",
 	"delimiter",
@@ -265,14 +235,48 @@ func (c *sqlCompleter) Do(line []rune, pos int) ([][]rune, int) {
 		if strings.HasPrefix(trimmedLeft, "!") {
 			return c.completeMeta(trimmedLeft)
 		}
+		if matches, length, ok := c.completeBareHelp(trimmedLeft); ok {
+			return matches, length
+		}
 	}
 	return c.completeSQL(pendingText, before)
+}
+
+func (c *sqlCompleter) completeBareHelp(input string) ([][]rune, int, bool) {
+	if strings.EqualFold(input, "help") {
+		return [][]rune{[]rune(" ")}, len([]rune(input)), true
+	}
+	if len(input) <= 4 || !strings.EqualFold(input[:4], "help") {
+		return nil, 0, false
+	}
+	if input[4] != ' ' && input[4] != '\t' {
+		return nil, 0, false
+	}
+	endsWithSpace := input[len(input)-1] == ' ' || input[len(input)-1] == '\t'
+	fields := strings.Fields(input)
+	if len(fields) == 0 {
+		return nil, 0, false
+	}
+	var argIndex int
+	var prefix string
+	if endsWithSpace {
+		argIndex = len(fields)
+		prefix = ""
+	} else {
+		argIndex = len(fields) - 1
+		prefix = fields[len(fields)-1]
+	}
+	if argIndex == 1 {
+		matches, length := matchCandidates(prefix, helpTopicNames(), false)
+		return matches, length, true
+	}
+	return nil, 0, true
 }
 
 func (c *sqlCompleter) completeMeta(input string) ([][]rune, int) {
 	// Still typing the command name itself (no whitespace yet).
 	if !strings.ContainsAny(input, " \t") {
-		return matchCandidates(input, metaCommands, false)
+		return matchCandidates(input, helpMetaCommandNames(), false)
 	}
 
 	endsWithSpace := input[len(input)-1] == ' ' || input[len(input)-1] == '\t'
@@ -293,6 +297,10 @@ func (c *sqlCompleter) completeMeta(input string) ([][]rune, int) {
 	}
 
 	switch cmd {
+	case "!help", "!h", "!?":
+		if argIndex == 1 {
+			return matchCandidates(prefix, helpTopicNames(), false)
+		}
 	case "!set":
 		if argIndex == 1 {
 			return matchCandidates(prefix, setOptionKeys, false)

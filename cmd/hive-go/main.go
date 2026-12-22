@@ -105,6 +105,9 @@ func runCLI(args []string) int {
 	if len(args) > 0 && args[0] == "shim" {
 		return runShim(args[1:])
 	}
+	if len(args) > 0 && args[0] == "help" {
+		return runHelpSubcommand(args[1:], os.Stdout, os.Stderr)
+	}
 
 	opts, err := parseArgs(args)
 	if err != nil {

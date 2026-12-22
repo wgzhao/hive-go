@@ -5,6 +5,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Offline `hive-go help [topic]` subcommand that prints the command overview or
+  focused topic help to stdout (exit 0; unknown topics or extra arguments write
+  to stderr and exit 2) without connecting to HiveServer2 or loading `.hiverc`.
+- In-session interactive help (`!help [topic]`, `!h [topic]`, `!? [topic]`, and
+  bare `help [topic]` when the SQL buffer is empty) backed by the same
+  single-source command and topic registry, with 80-column display-width
+  wrapping on stderr (sending no server queries and never touching stdout,
+  `!record`, or `!script`).
+- Seven focused help topics (`connect`, `describe`, `output`, `script`, `set`,
+  `shell`, `sql`), each with usage, notes, copyable examples, and related
+  topics.
+- Interactive REPL startup hint (`Type !help for commands, !help <topic> for
+  details.`) on stderr when not running with `-S/--silent`, Tab completion for
+  `!help`/`!h`/`!?`/`help` topic names (plus `!h` and `!?` in meta-command
+  completion), and an `Interactive help:` section in `hive-go --help`.
+
+### Changed
+
+- Unknown meta-command errors now suggest
+  `try !help for all commands, or !help <topic>`.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

@@ -462,15 +462,42 @@ hive ... --binary-format hex         # text, base64 (default) or hex
 
 ## REPL
 
-Prompt: `hive (database)> `; continuation lines use `      -> `.
+Prompt: `hive-go (database)> `; continuation lines use `      -> `.
+When starting an interactive REPL (without `-S/--silent`), `hive-go` prints a
+one-line hint on stderr: `Type !help for commands, !help <topic> for details.`
 History defaults to `~/.hive-go_history` (use `--no-history` to disable).
-Tab auto-completion covers Hive SQL keywords, `!` meta commands, `!set`
-keys/values, saved `@alias` connections, and lazily cached database/table names
-(refreshed automatically on `USE <db>` or on demand via `!rehash`).
+Tab auto-completion covers Hive SQL keywords, `!` meta commands, `!help`/`help`
+topics, `!set` keys/values, saved `@alias` connections, and lazily cached
+database/table names (refreshed automatically on `USE <db>` or on demand via
+`!rehash`).
 SQL input is syntax-highlighted using the Hive 3.1/4.0 keyword set. Coloring is
 enabled automatically on a terminal (disable with `--color=never` or
 `NO_COLOR=1`); meta commands (`!...`) are highlighted too. Highlighting never
 affects batch output, the history file, or the SQL sent to the server.
+
+### Interactive help
+
+- **Offline (no connection required):** run `hive-go help [topic]` to print the
+  command overview or a topic to stdout without connecting to HiveServer2 or
+  loading `.hiverc`/init files (unknown topics or extra arguments write to
+  stderr and exit 2). Use `hive-go --help` for CLI flag reference.
+- **In a session (REPL or scripts):** run `!help`, `!h`, `!?`, or bare `help`
+  (case-insensitive; bare `help [topic]` accepts an optional trailing `;` and
+  is only recognized when the SQL buffer is empty) to print the same grouped
+  overview or topic help to stderr without sending any HiveServer2 queries:
+
+- `connect` — connection URLs, auth/transport/TLS, `-c` aliases, `!connect`, `!reconnect`, `!dbinfo`, password precedence
+- `describe` — `!schemas`, `!tables [pattern]`, `!describe`/`!columns`, `!rehash`, `!dbinfo`
+- `output` — all 8 output formats, NULL/header/width/binary options, `--stream`, `-o`, `!record`
+- `script` — `-e`/`-f`/`-f -`, `-i`/`.hiverc`/`--no-hiverc`, `!run`/`!source`, `--force`, exit codes
+- `set` — `!set` keys/values and shortcut commands (`!outputformat`, `!delimiter`, `!fetchsize`, `!verbose`, `!timing`, `!logs`, `!progress`)
+- `shell` — full `!` meta-command quick reference, Tab completion, history, highlighting, `!sh`, `!reset`, `!quit`
+- `sql` — delimiters, multi-line input, Ctrl-C cancellation, `${...}` variables, `USE`, `SET`, `source`, `quit`/`exit`
+
+Help output is plain text wrapped to 80 display columns. Inside a session, it
+writes to stderr without issuing server queries, never pollutes stdout,
+`!record`, or `!script`, works after query errors or cancellation without
+changing session state, and is not suppressed by `-S/--silent`.
 
 Meta commands:
 
@@ -482,7 +509,7 @@ Meta commands:
 !connect <url|@alias> [u] [p]    connect to another HiveServer2 endpoint
 !reconnect                       reconnect the current HiveServer2 session
 !sh <command>                    run a local shell command
-!outputformat FMT                table, vertical, markdown, csv, tsv, dsv, json or jsonl
+!outputformat FMT                table, vertical, markdown, md, csv, tsv, dsv, json or jsonl
 !delimiter STR                   set the statement delimiter (default ;)
 !run <file>                      execute a script (alias: !source)
 !history                         show command history
@@ -504,13 +531,13 @@ Meta commands:
 !set nullstring <s>
 !set delimiter STR
 !set binaryformat text|base64|hex
-!fetchsize N
-!verbose on|off
-!timing on|off
-!logs on|off
-!progress on|off
-!help
-!quit
+!fetchsize [N]
+!verbose [on|off]
+!timing [on|off]
+!logs [on|off]
+!progress [on|off]
+!help [topic]                    show overview or topic help (aliases: !h, !?; also help [topic])
+!quit                            exit (aliases: !q, !exit; also quit;/exit;)
 ```
 
 SQL statements end with `;` (or the delimiter set with `--delimiter`).
