@@ -977,6 +977,329 @@ else
   record cancel SKIP 0
 fi
 
+# Interactive help system (v1): CLI --help, overview, 7 topics, unknown topic,
+# unknown command hint, multi-line SQL guard, stdout/!record/!script isolation,
+# and interactive REPL startup hint + Tab completion.
+check_help_format() {
+  local file=$1 max_lines=${2:-0}
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$file" "$max_lines" <<'PY'
+import sys, unicodedata
+
+path, max_lines = sys.argv[1], int(sys.argv[2])
+text = open(path, "r", encoding="utf-8").read()
+lines = text.splitlines()
+if not lines:
+    print("empty help output", file=sys.stderr)
+    sys.exit(1)
+if max_lines > 0 and len(lines) > max_lines:
+    print(f"too many lines: {len(lines)} > {max_lines}", file=sys.stderr)
+    sys.exit(1)
+for idx, line in enumerate(lines, 1):
+    w = 0
+    for ch in line:
+        cp = ord(ch)
+        if cp < 0x20 or cp == 0x7F:
+            print(f"control char U+{cp:04X} on line {idx}: {line!r}", file=sys.stderr)
+            sys.exit(1)
+        ea = unicodedata.east_asian_width(ch)
+        w += 2 if ea in ("W", "F") else 1
+    if w > 80:
+        print(f"line {idx} width {w} > 80: {line!r}", file=sys.stderr)
+        sys.exit(1)
+PY
+  else
+    local count=0
+    while IFS= read -r line; do
+      count=$((count + 1))
+      if [ "${#line}" -gt 80 ]; then
+        printf 'line %d exceeds 80 chars\n' "$count" >&2
+        return 1
+      fi
+    done < "$file"
+    if [ "$max_lines" -gt 0 ] && [ "$count" -gt "$max_lines" ]; then
+      printf 'too many lines: %d > %d\n' "$count" "$max_lines" >&2
+      return 1
+    fi
+  fi
+}
+
+if run_case help_cli_usage 0 \
+  "'$BIN' --help > '$ARTIFACTS/cli_help.txt' && '$BIN' shim --help > '$ARTIFACTS/shim_help.txt'"; then
+  hcdir="$ARTIFACTS/cases/help_cli_usage"
+  awk '/^Interactive help:/{p=1} p' "$ARTIFACTS/cli_help.txt" > "$ARTIFACTS/cli_help_interactive.txt"
+  if grep -q '^Interactive help:' "$ARTIFACTS/cli_help.txt" &&
+     grep -q 'Topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/cli_help.txt" &&
+     check_help_format "$ARTIFACTS/cli_help_interactive.txt" 10 2>>"$hcdir/failure" &&
+     ! grep -q 'Interactive help:' "$ARTIFACTS/shim_help.txt"; then
+    record help_cli_usage PASS 0
+  else
+    printf 'unexpected help_cli_usage output\n' >> "$hcdir/failure"
+    record help_cli_usage FAIL 0
+  fi
+fi
+
+if run_case help_overview 0 \
+  "hive_cmd -S -e '!help' > '$ARTIFACTS/help_ov_out1' 2> '$ARTIFACTS/help_ov_1' && hive_cmd -S -e '!H' > '$ARTIFACTS/help_ov_out2' 2> '$ARTIFACTS/help_ov_2' && hive_cmd -S -e '!?' > '$ARTIFACTS/help_ov_out3' 2> '$ARTIFACTS/help_ov_3' && hive_cmd -S -e 'HELP' > '$ARTIFACTS/help_ov_out4' 2> '$ARTIFACTS/help_ov_4' && hive_cmd -S -e 'help;' > '$ARTIFACTS/help_ov_out5' 2> '$ARTIFACTS/help_ov_5'"; then
+  hodir="$ARTIFACTS/cases/help_overview"
+  ho_ok=1
+  for n in 1 2 3 4 5; do
+    if [ -s "$ARTIFACTS/help_ov_out$n" ]; then
+      printf 'help_ov_out%d was not empty\n' "$n" >> "$hodir/failure"
+      ho_ok=0
+    fi
+  done
+  for n in 2 3 4 5; do
+    if ! diff -u "$ARTIFACTS/help_ov_1" "$ARTIFACTS/help_ov_$n" >> "$hodir/failure"; then
+      ho_ok=0
+    fi
+  done
+  if ! check_help_format "$ARTIFACTS/help_ov_1" 0 2>>"$hodir/failure"; then
+    ho_ok=0
+  fi
+  for token in \
+    '!schemas' '!tables' '!describe' '!columns' '!rehash' '!dbinfo' \
+    '!connect' '!reconnect' '!outputformat' '!record' '!script' \
+    '!set' '!delimiter' '!fetchsize' '!verbose' '!timing' '!logs' '!progress' \
+    '!run' '!source' '!history' '!reset' '!sh' '!help' '!h' '!?' \
+    '!quit' '!q' '!exit' \
+    'Help topics:' 'More help:' \
+    'connect' 'describe' 'output' 'script' 'set' 'shell' 'sql'; do
+    if ! grep -Fq -- "$token" "$ARTIFACTS/help_ov_1"; then
+      printf 'help overview missing %s\n' "$token" >> "$hodir/failure"
+      ho_ok=0
+    fi
+  done
+  if [ "$ho_ok" = 1 ]; then
+    record help_overview PASS 0
+  else
+    record help_overview FAIL 0
+  fi
+fi
+
+if run_case help_topics 0 \
+  "for t in connect describe output script set shell sql; do hive_cmd -S -e \"!help \$t\" > '$ARTIFACTS/help_topic_out_'\$t 2> '$ARTIFACTS/help_topic_'\$t || exit 1; done && hive_cmd -S -e 'help connect;' > '$ARTIFACTS/help_topic_bare_out' 2> '$ARTIFACTS/help_topic_bare_connect' && hive_cmd -S -e 'HELP CONNECT;' > '$ARTIFACTS/help_topic_upper_out' 2> '$ARTIFACTS/help_topic_upper_connect' && hive_cmd -S -e '!? CONNECT' > '$ARTIFACTS/help_topic_bangq_out' 2> '$ARTIFACTS/help_topic_bangq_connect'"; then
+  htdir="$ARTIFACTS/cases/help_topics"
+  ht_ok=1
+  for t in connect describe output script set shell sql; do
+    if [ -s "$ARTIFACTS/help_topic_out_$t" ]; then
+      printf 'topic %s wrote to stdout\n' "$t" >> "$htdir/failure"
+      ht_ok=0
+    fi
+    if ! grep -Fq "Help: $t" "$ARTIFACTS/help_topic_$t" ||
+       ! grep -Fq "Usage:" "$ARTIFACTS/help_topic_$t" ||
+       ! grep -Fq "Notes:" "$ARTIFACTS/help_topic_$t" ||
+       ! grep -Fq "Examples:" "$ARTIFACTS/help_topic_$t" ||
+       ! grep -Fq "Related:" "$ARTIFACTS/help_topic_$t" ||
+       ! check_help_format "$ARTIFACTS/help_topic_$t" 45 2>>"$htdir/failure"; then
+      printf 'topic %s failed format/content checks\n' "$t" >> "$htdir/failure"
+      ht_ok=0
+    fi
+  done
+  if [ -s "$ARTIFACTS/help_topic_bare_out" ] ||
+     [ -s "$ARTIFACTS/help_topic_upper_out" ] ||
+     [ -s "$ARTIFACTS/help_topic_bangq_out" ] ||
+     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_bare_connect" >> "$htdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_upper_connect" >> "$htdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_topic_bangq_connect" >> "$htdir/failure"; then
+    ht_ok=0
+  fi
+  if [ "$ht_ok" = 1 ]; then
+    record help_topics PASS 0
+  else
+    record help_topics FAIL 0
+  fi
+fi
+
+if run_case help_unknown_topic 1 "hive_cmd -e '!help no_such_topic'"; then
+  hutdir="$ARTIFACTS/cases/help_unknown_topic"
+  if [ ! -s "$hutdir/stdout" ] &&
+     grep -Fq 'unknown help topic "no_such_topic"' "$hutdir/stderr" &&
+     grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$hutdir/stderr"; then
+    record help_unknown_topic PASS 1
+  else
+    printf 'unexpected help_unknown_topic output\n' >> "$hutdir/failure"
+    record help_unknown_topic FAIL 1
+  fi
+fi
+
+cat > "$ARTIFACTS/sql/help_unknown_force.sql" <<'SQL'
+!help no_such_topic
+help also_missing;
+SELECT 42 AS after_unknown_help;
+SQL
+if run_case help_unknown_force 1 \
+  "hive_cmd --force --output-format csv --no-header -f '$ARTIFACTS/sql/help_unknown_force.sql'"; then
+  hufdir="$ARTIFACTS/cases/help_unknown_force"
+  if [ "$(cat "$hufdir/stdout")" = "42" ] &&
+     grep -Fq 'unknown help topic "no_such_topic"' "$hufdir/stderr" &&
+     grep -Fq 'unknown help topic "also_missing"' "$hufdir/stderr" &&
+     grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$hufdir/stderr"; then
+    record help_unknown_force PASS 1
+  else
+    printf 'unexpected help_unknown_force output\n' >> "$hufdir/failure"
+    record help_unknown_force FAIL 1
+  fi
+fi
+
+if run_case help_unknown_command 1 "hive_cmd -e '!no_such_cmd'"; then
+  hucdir="$ARTIFACTS/cases/help_unknown_command"
+  if [ ! -s "$hucdir/stdout" ] &&
+     grep -Fq 'unknown command "!no_such_cmd" (try !help for all commands, or !help <topic>)' "$hucdir/stderr"; then
+    record help_unknown_command PASS 1
+  else
+    printf 'unexpected help_unknown_command output\n' >> "$hucdir/failure"
+    record help_unknown_command FAIL 1
+  fi
+fi
+
+cat > "$ARTIFACTS/sql/help_multiline.sql" <<'SQL'
+SELECT
+  'ok' AS
+help
+;
+SELECT
+/*
+help
+*/
+1 AS n;
+SQL
+if run_case help_multiline_sql 0 \
+  "hive_cmd -S --output-format csv -f '$ARTIFACTS/sql/help_multiline.sql'"; then
+  hmdir="$ARTIFACTS/cases/help_multiline_sql"
+  if [ "$(cat "$hmdir/stdout")" = "$(printf 'help\nok\nn\n1')" ] &&
+     [ ! -s "$hmdir/stderr" ]; then
+    record help_multiline_sql PASS 0
+  else
+    printf 'unexpected help_multiline_sql output\n' >> "$hmdir/failure"
+    record help_multiline_sql FAIL 0
+  fi
+fi
+
+cat > "$ARTIFACTS/sql/help_isolation.in" <<EOF
+!record $ARTIFACTS/help_record.csv
+!script $ARTIFACTS/help_script.sql
+!help
+!help connect
+help output;
+SELECT 77 AS isolated_val;
+!record off
+!script off
+EOF
+if run_case help_isolation 0 \
+  "cat '$ARTIFACTS/sql/help_isolation.in' | hive_cmd -S --output-format csv --no-header"; then
+  hidir="$ARTIFACTS/cases/help_isolation"
+  if [ "$(cat "$hidir/stdout")" = "77" ] &&
+     [ "$(cat "$ARTIFACTS/help_record.csv")" = "77" ] &&
+     [ "$(cat "$ARTIFACTS/help_script.sql")" = "SELECT 77 AS isolated_val;" ] &&
+     grep -Fq 'Help: connect' "$hidir/stderr" &&
+     grep -Fq 'Help: output' "$hidir/stderr" &&
+     grep -Fq 'More help:' "$hidir/stderr" &&
+     ! grep -Fq 'Type !help for commands' "$hidir/stderr"; then
+    record help_isolation PASS 0
+  else
+    printf 'unexpected help_isolation output/record/script\n' >> "$hidir/failure"
+    record help_isolation FAIL 0
+  fi
+fi
+
+# Interactive REPL startup hint, -S suppression, Tab completion, and recovery.
+if command -v python3 >/dev/null 2>&1; then
+  cat > "$ARTIFACTS/repl_help_pty.py" <<'PY'
+import os, pty, select, subprocess, sys, time
+
+bin_path, host, port, user, auth = sys.argv[1:6]
+base_cmd = [
+    bin_path, "--no-hiverc", "--no-history", "--color", "never",
+    "-u", f"hive2://{host}:{port}/default", "-n", user, "--auth", auth,
+]
+
+def run_session(extra_args, interactions):
+    master, slave = pty.openpty()
+    proc = subprocess.Popen(
+        base_cmd + extra_args,
+        stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+        close_fds=True,
+    )
+    os.close(slave)
+    out_buf = bytearray()
+    err_buf = bytearray()
+
+    def drain_until(cond, timeout=15.0):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if cond():
+                return True
+            rlist = [master]
+            if proc.stderr is not None:
+                rlist.append(proc.stderr)
+            r, _, _ = select.select(rlist, [], [], 0.1)
+            if master in r:
+                try:
+                    chunk = os.read(master, 4096)
+                    if chunk:
+                        out_buf.extend(chunk)
+                except OSError:
+                    pass
+            if proc.stderr in r:
+                chunk = os.read(proc.stderr.fileno(), 4096)
+                if chunk:
+                    err_buf.extend(chunk)
+            if cond():
+                return True
+            if proc.poll() is not None:
+                break
+        return cond()
+
+    try:
+        if not drain_until(lambda: b"hive-go (" in out_buf):
+            raise RuntimeError(f"timed out waiting for initial prompt; out={out_buf!r} err={err_buf!r}")
+        for parts, cond in interactions:
+            for idx, part in enumerate(parts):
+                if idx > 0:
+                    time.sleep(0.05)
+                os.write(master, part)
+            if cond is not None:
+                if not drain_until(lambda c=cond: c(out_buf, err_buf)):
+                    raise RuntimeError(f"timed out after {parts!r}; out={out_buf!r} err={err_buf!r}")
+        proc.wait(timeout=15)
+        rem = proc.stderr.read()
+        if rem:
+            err_buf.extend(rem)
+        return proc.returncode, out_buf.decode("utf-8", "replace"), err_buf.decode("utf-8", "replace")
+    finally:
+        try:
+            os.close(master)
+        except OSError:
+            pass
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+code, out, err = run_session([], [
+    ([b"!help conn\t", b"\n"], lambda o, e: b"Help: connect" in e and e.count(b"Related:") >= 1),
+    ([b"help ou\t", b"\n"], lambda o, e: b"Help: output" in e and e.count(b"Related:") >= 2),
+    ([b"!help no_such_topic\n"], lambda o, e: b"Available topics:" in e),
+    ([b"!quit\n"], None),
+])
+assert code == 0, f"expected exit 0, got {code}: err={err!r}"
+assert "Type !help for commands, !help <topic> for details." in err, f"missing startup hint: {err!r}"
+assert "Help: connect" in err, f"Tab completion for !help failed: err={err!r} out={out!r}"
+assert "Help: output" in err, f"Tab completion for help failed: err={err!r} out={out!r}"
+assert 'unknown help topic "no_such_topic"' in err, f"missing unknown topic err: {err!r}"
+
+code_s, _, err_s = run_session(["-S"], [([b"!quit\n"], None)])
+assert code_s == 0, f"silent REPL expected exit 0, got {code_s}"
+assert "Type !help for commands" not in err_s, f"silent REPL printed startup hint: {err_s!r}"
+PY
+  if run_case help_repl_pty 0 \
+    "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH'"; then
+    record help_repl_pty PASS 0
+  fi
+else
+  record help_repl_pty SKIP 0
+fi
+
 # Shim compatibility subcommand (install, status, conflict guard, uninstall).
 SHIM_DIR="$ARTIFACTS/shim-bin"
 if run_case shim_lifecycle 0 \

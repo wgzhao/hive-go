@@ -337,10 +337,25 @@ hive ... --binary-format hex         # text、base64（默认）或 hex
 
 ## REPL
 
-提示符为 `hive (database)> `，续行提示符为 `      -> `。
+提示符为 `hive-go (database)> `，续行提示符为 `      -> `。
+进入交互式 REPL 且未指定 `-S/--silent` 时，会在 stderr 打印一行入门提示：`Type !help for commands, !help <topic> for details.`。
 历史记录默认保存在 `~/.hive-go_history`（可通过 `--no-history` 禁用）。
-Tab 自动补全支持 Hive SQL 关键字、`!` 元命令、`!set` 键/值、已保存的 `@alias` 连接别名以及懒加载缓存的库名/表名（执行 `USE <db>` 时自动刷新，也可随时通过 `!rehash` 手动刷新）。
+Tab 自动补全支持 Hive SQL 关键字、`!` 元命令、`!help`/`help` 帮助主题、`!set` 键/值、已保存的 `@alias` 连接别名以及懒加载缓存的库名/表名（执行 `USE <db>` 时自动刷新，也可随时通过 `!rehash` 手动刷新）。
 SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默认开启着色（可通过 `--color=never` 或 `NO_COLOR=1` 关闭），`!...` 元命令同样支持高亮。语法高亮不会影响批处理输出、历史文件或实际发送给服务端的 SQL 内容。
+
+### 交互式帮助
+
+连接后可随时输入 `!help`、`!h`、`!?` 或裸写 `help`（大小写不敏感；裸写 `help [topic]` 支持可选尾部 `;`，且仅在 SQL 缓冲区为空时识别）查看按用途分组的命令概览，或指定主题名查看详细用法、注意事项与可直接复制的示例：
+
+- `connect`：连接 URL 三种前缀、认证/传输/TLS、`-c` 别名、`!connect`、`!reconnect`、`!dbinfo` 与密码来源优先级
+- `describe`：`!schemas`、`!tables [pattern]`、`!describe`/`!columns`、`!rehash`、`!dbinfo`
+- `output`：8 种输出格式、NULL/表头/列宽/二进制选项、`-o` 与 `!record`
+- `script`：`-e`/`-f`/`-f -`、`-i`/`.hiverc`/`--no-hiverc`、`!run`/`!source`、`--force` 与退出码
+- `set`：`!set` 全部键值及快捷命令（`!outputformat`、`!delimiter`、`!fetchsize`、`!verbose`、`!timing`、`!logs`、`!progress`）
+- `shell`：全部 `!` 元命令速查、Tab 补全、命令历史、语法高亮、`!sh`、`!reset`、`!quit`
+- `sql`：语句分隔符、多行输入、Ctrl-C 取消、`${...}` 变量替换、`USE`、`SET`、`source`、`quit`/`exit`
+
+帮助输出为 80 列显示宽度折行的纯文本，写入 stderr 且不发起服务端请求，不会污染 stdout、`!record` 或 `!script` 文件，显式调用时不受 `-S/--silent` 抑制。
 
 元命令列表：
 
@@ -352,7 +367,7 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 !connect <url|@alias> [u] [p]    连接到另一个 HiveServer2 实例
 !reconnect                       重新连接当前 HiveServer2 会话
 !sh <command>                    执行本地 shell 命令
-!outputformat FMT                table、vertical、markdown、csv、tsv、dsv、json 或 jsonl
+!outputformat FMT                table、vertical、markdown、md、csv、tsv、dsv、json 或 jsonl
 !delimiter STR                   设置语句分隔符（默认 ;）
 !run <file>                      执行脚本文件（别名：!source）
 !history                         显示命令历史
@@ -374,13 +389,13 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 !set nullstring <s>
 !set delimiter STR
 !set binaryformat text|base64|hex
-!fetchsize N
-!verbose on|off
-!timing on|off
-!logs on|off
-!progress on|off
-!help
-!quit
+!fetchsize [N]
+!verbose [on|off]
+!timing [on|off]
+!logs [on|off]
+!progress [on|off]
+!help [topic]                    显示帮助概览或主题详情（别名：!h、!?；也支持 help [topic]）
+!quit                            退出（别名：!q、!exit；也支持 quit;/exit;）
 ```
 
 SQL 语句以 `;`（或通过 `--delimiter` 指定的分隔符）结尾。支持单行或多行内包含多条语句。SQL 切分器能够正确识别单/双引号、反引号、`--` 注释、`/* */` 注释、反斜杠转义以及双写引号转义。

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"strings"
 )
 
 const usageText = `Usage: hive-go [OPTIONS]
@@ -97,4 +98,8 @@ Exit codes:
 
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, usageText)
+	fmt.Fprintf(w, "\nInteractive help:\n")
+	fmt.Fprintf(w, "  In the REPL or scripts, run !help (or !? / help) for commands, or\n")
+	fmt.Fprintf(w, "  !help <topic> for details and examples.\n")
+	fmt.Fprintf(w, "%s\n", wrapHelpText("  Topics: "+strings.Join(helpTopicNames(), ", "), helpWrapWidth))
 }

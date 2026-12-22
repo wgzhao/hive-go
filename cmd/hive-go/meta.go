@@ -27,8 +27,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 	case "!quit", "!exit", "!q":
 		return true, nil
 	case "!help", "!h", "!?":
-		printMetaHelp(os.Stderr)
-		return false, nil
+		return false, s.handleHelp(rest)
 	case "!reset":
 		if len(args) > 0 {
 			return false, fmt.Errorf("usage: !reset")
@@ -174,7 +173,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		s.showProgress = value
 		return false, nil
 	default:
-		return false, fmt.Errorf("unknown command %q (try !help)", fields[0])
+		return false, fmt.Errorf("unknown command %q (try !help for all commands, or !help <topic>)", fields[0])
 	}
 }
 
@@ -611,36 +610,4 @@ func quoteTable(name string) string {
 		parts[i] = "`" + strings.ReplaceAll(strings.TrimSpace(part), "`", "``") + "`"
 	}
 	return strings.Join(parts, ".")
-}
-
-func printMetaHelp(w *os.File) {
-	fmt.Fprint(w, `Meta commands:
-  !schemas                         SHOW DATABASES
-  !tables [pattern]                SHOW TABLES [LIKE 'pattern']
-  !describe [extended|formatted] T DESCRIBE [EXTENDED|FORMATTED] T (alias: !columns)
-  !rehash                          refresh tab-completion database/table cache
-  !connect <url|@alias> [u] [p]    connect to another HiveServer2 endpoint
-  !reconnect                       reconnect the current HiveServer2 session
-  !sh <command>                    run a local shell command
-  !outputformat FMT                table, vertical, markdown, csv, tsv, dsv,
-                                   json or jsonl
-  !delimiter STR                   set the statement delimiter (default ;)
-  !run <file>                      execute a script (alias: !source)
-  !history                         show command history
-  !record [file|off]               record result output to a file
-  !script [file|off]               record executed SQL statements to a file
-  !reset                           clear the current multi-line SQL buffer
-  !dbinfo                          show server, protocol and authentication details
-  !set [key value]                 show or change outputformat, delimiterfordsv,
-                                   maxwidth, fetchsize, verbose, timing, logs,
-                                   progress, header, tableprefix, nullstring,
-                                   delimiter and binaryformat
-  !fetchsize N                     rows per fetch
-  !verbose on|off
-  !timing on|off
-  !logs on|off                     toggle server operation logs
-  !progress on|off                 toggle query progress display
-  !help                            this help
-  !quit                            exit (quit; and exit; also work)
-`)
 }
