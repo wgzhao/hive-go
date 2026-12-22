@@ -345,17 +345,18 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 
 ### 交互式帮助
 
-连接后可随时输入 `!help`、`!h`、`!?` 或裸写 `help`（大小写不敏感；裸写 `help [topic]` 支持可选尾部 `;`，且仅在 SQL 缓冲区为空时识别）查看按用途分组的命令概览，或指定主题名查看详细用法、注意事项与可直接复制的示例：
+- **离线查看（无需连接服务端）**：直接运行 `hive-go help [topic]` 即可将命令概览或主题帮助输出到 stdout，不会连接 HiveServer2，也不加载 `.hiverc` 或初始化脚本（未知主题或多余参数向 stderr 报错并以退出码 2 退出）。CLI 命令行参数说明仍使用 `hive-go --help`。
+- **会话内查看（REPL 或脚本）**：输入 `!help`、`!h`、`!?` 或裸写 `help`（大小写不敏感；裸写 `help [topic]` 支持可选尾部 `;`，且仅在 SQL 缓冲区为空时识别），将同一份按用途分组的概览或主题详情输出到 stderr，不发起任何服务端查询：
 
 - `connect`：连接 URL 三种前缀、认证/传输/TLS、`-c` 别名、`!connect`、`!reconnect`、`!dbinfo` 与密码来源优先级
 - `describe`：`!schemas`、`!tables [pattern]`、`!describe`/`!columns`、`!rehash`、`!dbinfo`
-- `output`：8 种输出格式、NULL/表头/列宽/二进制选项、`-o` 与 `!record`
+- `output`：8 种输出格式、NULL/表头/列宽/二进制选项、`--stream`、`-o` 与 `!record`
 - `script`：`-e`/`-f`/`-f -`、`-i`/`.hiverc`/`--no-hiverc`、`!run`/`!source`、`--force` 与退出码
 - `set`：`!set` 全部键值及快捷命令（`!outputformat`、`!delimiter`、`!fetchsize`、`!verbose`、`!timing`、`!logs`、`!progress`）
 - `shell`：全部 `!` 元命令速查、Tab 补全、命令历史、语法高亮、`!sh`、`!reset`、`!quit`
 - `sql`：语句分隔符、多行输入、Ctrl-C 取消、`${...}` 变量替换、`USE`、`SET`、`source`、`quit`/`exit`
 
-帮助输出为 80 列显示宽度折行的纯文本，写入 stderr 且不发起服务端请求，不会污染 stdout、`!record` 或 `!script` 文件，显式调用时不受 `-S/--silent` 抑制。
+帮助输出为 80 列显示宽度折行的纯文本。在会话内执行时不发起服务端查询、不改变当前库或设置、在查询报错或取消后仍可使用，且写入 stderr 不会污染 stdout、`!record` 或 `!script`，显式调用时不受 `-S/--silent` 抑制。
 
 元命令列表：
 

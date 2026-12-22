@@ -477,22 +477,27 @@ affects batch output, the history file, or the SQL sent to the server.
 
 ### Interactive help
 
-Run `!help`, `!h`, `!?`, or bare `help` (case-insensitive; bare `help [topic]`
-accepts an optional trailing `;` and is only recognized when the SQL buffer is
-empty) for a grouped command overview, or pass a topic name for detailed usage,
-notes, and copyable examples:
+- **Offline (no connection required):** run `hive-go help [topic]` to print the
+  command overview or a topic to stdout without connecting to HiveServer2 or
+  loading `.hiverc`/init files (unknown topics or extra arguments write to
+  stderr and exit 2). Use `hive-go --help` for CLI flag reference.
+- **In a session (REPL or scripts):** run `!help`, `!h`, `!?`, or bare `help`
+  (case-insensitive; bare `help [topic]` accepts an optional trailing `;` and
+  is only recognized when the SQL buffer is empty) to print the same grouped
+  overview or topic help to stderr without sending any HiveServer2 queries:
 
 - `connect` — connection URLs, auth/transport/TLS, `-c` aliases, `!connect`, `!reconnect`, `!dbinfo`, password precedence
 - `describe` — `!schemas`, `!tables [pattern]`, `!describe`/`!columns`, `!rehash`, `!dbinfo`
-- `output` — all 8 output formats, NULL/header/width/binary options, `-o`, `!record`
+- `output` — all 8 output formats, NULL/header/width/binary options, `--stream`, `-o`, `!record`
 - `script` — `-e`/`-f`/`-f -`, `-i`/`.hiverc`/`--no-hiverc`, `!run`/`!source`, `--force`, exit codes
 - `set` — `!set` keys/values and shortcut commands (`!outputformat`, `!delimiter`, `!fetchsize`, `!verbose`, `!timing`, `!logs`, `!progress`)
 - `shell` — full `!` meta-command quick reference, Tab completion, history, highlighting, `!sh`, `!reset`, `!quit`
 - `sql` — delimiters, multi-line input, Ctrl-C cancellation, `${...}` variables, `USE`, `SET`, `source`, `quit`/`exit`
 
-Help output is plain text wrapped to 80 display columns and written to stderr
-without contacting HiveServer2, so it never pollutes stdout, `!record`, or
-`!script`, and is not suppressed by `-S/--silent`.
+Help output is plain text wrapped to 80 display columns. Inside a session, it
+writes to stderr without issuing server queries, never pollutes stdout,
+`!record`, or `!script`, works after query errors or cancellation without
+changing session state, and is not suppressed by `-S/--silent`.
 
 Meta commands:
 

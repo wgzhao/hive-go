@@ -1027,10 +1027,10 @@ PY
 if run_case help_cli_usage 0 \
   "'$BIN' --help > '$ARTIFACTS/cli_help.txt' && '$BIN' shim --help > '$ARTIFACTS/shim_help.txt'"; then
   hcdir="$ARTIFACTS/cases/help_cli_usage"
-  awk '/^Interactive help:/{p=1} p' "$ARTIFACTS/cli_help.txt" > "$ARTIFACTS/cli_help_interactive.txt"
-  if grep -q '^Interactive help:' "$ARTIFACTS/cli_help.txt" &&
-     grep -q 'Topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/cli_help.txt" &&
-     check_help_format "$ARTIFACTS/cli_help_interactive.txt" 10 2>>"$hcdir/failure" &&
+  if grep -Fq 'hive-go help [topic]' "$ARTIFACTS/cli_help.txt" &&
+     grep -q '^Interactive help:' "$ARTIFACTS/cli_help.txt" &&
+     grep -Fq 'Topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/cli_help.txt" &&
+     check_help_format "$ARTIFACTS/cli_help.txt" 0 2>>"$hcdir/failure" &&
      ! grep -q 'Interactive help:' "$ARTIFACTS/shim_help.txt"; then
     record help_cli_usage PASS 0
   else
@@ -1108,6 +1108,50 @@ if run_case help_topics 0 \
     record help_topics PASS 0
   else
     record help_topics FAIL 0
+  fi
+fi
+
+# Standalone offline subcommand `hive-go help [topic]`: must work without
+# connecting to HiveServer2 or loading .hiverc, writing to stdout (exit 0) or
+# stderr on errors (exit 2), and matching !help output byte-for-byte.
+mkdir -p "$ARTIFACTS/offline-home"
+printf 'SET hivevar:broken=${hivevar:nope};\n' > "$ARTIFACTS/offline-home/.hiverc"
+if run_case help_offline_subcommand 0 \
+  "HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 HIVE_SERVER2_URL='hive2://127.0.0.1:1/default' '$BIN' help > '$ARTIFACTS/help_off_ov' 2> '$ARTIFACTS/help_off_ov.err' && for t in connect describe output script set shell sql; do HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 HIVE_SERVER2_URL='hive2://127.0.0.1:1/default' '$BIN' help \"\$t\" > '$ARTIFACTS/help_off_topic_'\$t 2> '$ARTIFACTS/help_off_topic_'\$t'.err' || exit 1; done && HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help CONNECT > '$ARTIFACTS/help_off_upper' 2> '$ARTIFACTS/help_off_upper.err'"; then
+  hofdir="$ARTIFACTS/cases/help_offline_subcommand"
+  hof_ok=1
+  if [ -s "$ARTIFACTS/help_off_ov.err" ] || [ -s "$ARTIFACTS/help_off_upper.err" ] ||
+     ! check_help_format "$ARTIFACTS/help_off_ov" 0 2>>"$hofdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_ov_1" "$ARTIFACTS/help_off_ov" >> "$hofdir/failure" ||
+     ! diff -u "$ARTIFACTS/help_topic_connect" "$ARTIFACTS/help_off_upper" >> "$hofdir/failure"; then
+    hof_ok=0
+  fi
+  for t in connect describe output script set shell sql; do
+    if [ -s "$ARTIFACTS/help_off_topic_${t}.err" ] ||
+       ! check_help_format "$ARTIFACTS/help_off_topic_$t" 45 2>>"$hofdir/failure" ||
+       ! diff -u "$ARTIFACTS/help_topic_$t" "$ARTIFACTS/help_off_topic_$t" >> "$hofdir/failure"; then
+      hof_ok=0
+    fi
+  done
+  if [ "$hof_ok" = 1 ]; then
+    record help_offline_subcommand PASS 0
+  else
+    record help_offline_subcommand FAIL 0
+  fi
+fi
+
+if run_case help_offline_errors 0 \
+  "HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help no_such_topic > '$ARTIFACTS/help_off_unk.out' 2> '$ARTIFACTS/help_off_unk.err'; rc1=\$?; HOME='$ARTIFACTS/offline-home' HIVE_HOST=127.0.0.1 HIVE_PORT=1 '$BIN' help connect extra > '$ARTIFACTS/help_off_extra.out' 2> '$ARTIFACTS/help_off_extra.err'; rc2=\$?; [ \"\$rc1\" = 2 ] && [ \"\$rc2\" = 2 ]"; then
+  hoedir="$ARTIFACTS/cases/help_offline_errors"
+  if [ ! -s "$ARTIFACTS/help_off_unk.out" ] &&
+     [ ! -s "$ARTIFACTS/help_off_extra.out" ] &&
+     grep -Fq 'unknown help topic "no_such_topic"' "$ARTIFACTS/help_off_unk.err" &&
+     grep -Fq 'Available topics: connect, describe, output, script, set, shell, sql' "$ARTIFACTS/help_off_unk.err" &&
+     grep -Fq 'unexpected argument' "$ARTIFACTS/help_off_extra.err"; then
+    record help_offline_errors PASS 0
+  else
+    printf 'unexpected help_offline_errors output\n' >> "$hoedir/failure"
+    record help_offline_errors FAIL 0
   fi
 fi
 
@@ -1203,19 +1247,52 @@ if run_case help_isolation 0 \
   fi
 fi
 
-# Interactive REPL startup hint, -S suppression, Tab completion, and recovery.
+# Help works after a query error and preserves current DB, settings, and session.
+cat > "$ARTIFACTS/sql/help_after_error.sql" <<EOF
+USE \`$DB\`;
+!set outputformat csv
+!set timing on
+!set nullstring EMPTY
+SELECT * FROM no_such_table_help_e2e;
+!help
+!help sql
+help connect;
+SELECT current_database() AS db, CAST(NULL AS STRING) AS n;
+!set
+EOF
+if run_case help_after_error_and_state 1 \
+  "hive_cmd --force --no-header -f '$ARTIFACTS/sql/help_after_error.sql'"; then
+  haedir="$ARTIFACTS/cases/help_after_error_and_state"
+  if grep -Fq "$DB,EMPTY" "$haedir/stdout" &&
+     grep -Fq 'Table not found' "$haedir/stderr" &&
+     grep -Fq 'Help: sql' "$haedir/stderr" &&
+     grep -Fq 'Help: connect' "$haedir/stderr" &&
+     grep -Fq 'outputformat = csv' "$haedir/stderr" &&
+     grep -Fq 'timing = true' "$haedir/stderr" &&
+     grep -Fq 'nullstring = EMPTY' "$haedir/stderr"; then
+    record help_after_error_and_state PASS 1
+  else
+    printf 'unexpected help_after_error_and_state output\n' >> "$haedir/failure"
+    record help_after_error_and_state FAIL 1
+  fi
+fi
+
+# Interactive REPL startup hint, -S suppression, history isolation, Tab completion, and recovery.
 if command -v python3 >/dev/null 2>&1; then
   cat > "$ARTIFACTS/repl_help_pty.py" <<'PY'
-import os, pty, select, subprocess, sys, time
+import fcntl, os, pty, select, struct, subprocess, sys, termios, time
 
-bin_path, host, port, user, auth = sys.argv[1:6]
+bin_path, host, port, user, auth, hist_file = sys.argv[1:7]
 base_cmd = [
-    bin_path, "--no-hiverc", "--no-history", "--color", "never",
+    bin_path, "--no-hiverc", "--color", "never",
     "-u", f"hive2://{host}:{port}/default", "-n", user, "--auth", auth,
 ]
 
 def run_session(extra_args, interactions):
     master, slave = pty.openpty()
+    # Set a real terminal window size so readline enables Tab completion
+    # (chzyer/readline disables OnComplete when terminal width == 0).
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     proc = subprocess.Popen(
         base_cmd + extra_args,
         stdin=slave, stdout=slave, stderr=subprocess.PIPE,
@@ -1276,10 +1353,10 @@ def run_session(extra_args, interactions):
             proc.kill()
             proc.wait()
 
-code, out, err = run_session([], [
+code, out, err = run_session(["--history-file", hist_file], [
     ([b"!help conn\t", b"\n"], lambda o, e: b"Help: connect" in e and e.count(b"Related:") >= 1),
     ([b"help ou\t", b"\n"], lambda o, e: b"Help: output" in e and e.count(b"Related:") >= 2),
-    ([b"!help no_such_topic\n"], lambda o, e: b"Available topics:" in e),
+    ([b"help zzz\t", b"\x15", b"!help no_such_topic\n"], lambda o, e: b"Available topics:" in e),
     ([b"!quit\n"], None),
 ])
 assert code == 0, f"expected exit 0, got {code}: err={err!r}"
@@ -1287,13 +1364,15 @@ assert "Type !help for commands, !help <topic> for details." in err, f"missing s
 assert "Help: connect" in err, f"Tab completion for !help failed: err={err!r} out={out!r}"
 assert "Help: output" in err, f"Tab completion for help failed: err={err!r} out={out!r}"
 assert 'unknown help topic "no_such_topic"' in err, f"missing unknown topic err: {err!r}"
+hist_text = open(hist_file, "r", encoding="utf-8").read() if os.path.exists(hist_file) else ""
+assert "Type !help for commands" not in hist_text, f"startup hint leaked into history: {hist_text!r}"
 
-code_s, _, err_s = run_session(["-S"], [([b"!quit\n"], None)])
+code_s, _, err_s = run_session(["-S", "--no-history"], [([b"!quit\n"], None)])
 assert code_s == 0, f"silent REPL expected exit 0, got {code_s}"
 assert "Type !help for commands" not in err_s, f"silent REPL printed startup hint: {err_s!r}"
 PY
   if run_case help_repl_pty 0 \
-    "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH'"; then
+    "HOME='$ARTIFACTS/empty-home' python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history'"; then
     record help_repl_pty PASS 0
   fi
 else

@@ -273,8 +273,10 @@ Notes:
     table. prefixes are stripped unless names collide (--show-table-prefix or
     !set tableprefix on keeps them).
   - Widths (table/vertical/markdown only): --max-column-width N,
-    --max-width auto|0|N, --stream. Binary: --binary-format text|base64|hex
+    --max-width auto|0|N. Binary: --binary-format text|base64|hex
     (default base64).
+  - Streaming: --stream buffers the first 1000 rows then streams rows for
+    table and markdown (csv/tsv/dsv/json/jsonl always stream).
   - Result data goes only to stdout (or -o/--output-file). !record tees
     results to a file. Help, status, logs, and errors go to stderr and never
     enter stdout or !record.
@@ -467,6 +469,24 @@ func (s *replState) handleHelp(topic string) error {
 	return printHelp(os.Stderr, topic)
 }
 
+// runHelpSubcommand handles the standalone offline `hive-go help [topic]`
+// command without connecting to HiveServer2 or loading init/config files.
+func runHelpSubcommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		printHelpOverview(stdout)
+		return 0
+	}
+	if len(args) > 1 {
+		fmt.Fprintf(stderr, "hive-go help: unexpected argument %q (usage: hive-go help [topic])\n", args[1])
+		return 2
+	}
+	if err := printHelpTopic(stdout, args[0]); err != nil {
+		fmt.Fprintf(stderr, "hive-go help: %v\n", err)
+		return 2
+	}
+	return 0
+}
+
 func printHelp(w io.Writer, topic string) error {
 	t := strings.TrimSpace(topic)
 	if t == "" {
@@ -622,9 +642,10 @@ func wrapHelpLine(line string, width int) []string {
 		}
 	}
 
-	// Preserve hanging indent on bullet lines ("  - ...").
+	// Preserve hanging indent on bullet lines ("  - ...") and keep the bullet
+	// attached to the first line so long words do not leave a bare "-".
 	if strings.HasPrefix(trimmed, "- ") {
-		contPrefix = prefix + "  "
+		return wrapHelpWords(prefix+"- ", prefix+"  ", trimmed[2:], width)
 	}
 
 	return wrapHelpWords(prefix, contPrefix, trimmed, width)
@@ -673,19 +694,30 @@ func wrapHelpWords(firstPrefix, contPrefix, text string, width int) []string {
 			curW += 1 + ww
 			continue
 		}
-		lines = append(lines, cur)
-		cur = contPrefix
-		curW = displayWidth(cur)
-		if curW+ww > width && containsWideRune(w) {
-			lines, cur, curW = appendSplitWideWord(lines, cur, contPrefix, w, width)
+		if containsWideRune(w) {
+			if curW+1+firstRuneWidth(w) <= width {
+				lines, cur, curW = appendSplitWideWord(lines, cur+" ", contPrefix, w, width)
+				hasWord = curW > displayWidth(contPrefix)
+				continue
+			}
+			lines = append(lines, cur)
+			lines, cur, curW = appendSplitWideWord(lines, contPrefix, contPrefix, w, width)
 			hasWord = curW > displayWidth(contPrefix)
 			continue
 		}
-		cur += w
-		curW += ww
+		lines = append(lines, cur)
+		cur = contPrefix + w
+		curW = displayWidth(cur)
 	}
 	lines = append(lines, cur)
 	return lines
+}
+
+func firstRuneWidth(s string) int {
+	for _, r := range s {
+		return widthCondition.RuneWidth(r)
+	}
+	return 0
 }
 
 func containsWideRune(s string) bool {

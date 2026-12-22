@@ -243,6 +243,9 @@ func (c *sqlCompleter) Do(line []rune, pos int) ([][]rune, int) {
 }
 
 func (c *sqlCompleter) completeBareHelp(input string) ([][]rune, int, bool) {
+	if strings.EqualFold(input, "help") {
+		return [][]rune{[]rune(" ")}, len([]rune(input)), true
+	}
 	if len(input) <= 4 || !strings.EqualFold(input[:4], "help") {
 		return nil, 0, false
 	}

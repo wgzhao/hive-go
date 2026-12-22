@@ -7,13 +7,15 @@ import (
 )
 
 const usageText = `Usage: hive-go [OPTIONS]
+       hive-go help [topic]
        hive-go shim <install|uninstall|status> [--dir DIR] [--force]
 
 A pure-Go HiveServer2 command-line client and replacement for the Java Hive CLI.
 
 Connection options:
-  -u, --url URL             hive2://[user[:pass]@]host1[:port][,host2[:port]][/db]
-                            (hive:// and jdbc:hive2:// prefixes are accepted)
+  -u, --url URL             hive2://[user[:pass]@]host[:port][,...][/db]
+                            (hive://, jdbc:hive2://, and comma-separated host
+                            failover lists are accepted)
   -c, --connection NAME     connect using a named alias from beeline-site.xml
   -n, --username NAME       username (default: current OS user)
   -p, --password PASS       password (prefer HIVE_PASSWORD or the prompt)
@@ -99,7 +101,7 @@ Exit codes:
 func printUsage(w io.Writer) {
 	fmt.Fprint(w, usageText)
 	fmt.Fprintf(w, "\nInteractive help:\n")
-	fmt.Fprintf(w, "  In the REPL or scripts, run !help (or !? / help) for commands, or\n")
-	fmt.Fprintf(w, "  !help <topic> for details and examples.\n")
+	fmt.Fprintf(w, "  Offline:     hive-go help [topic]\n")
+	fmt.Fprintf(w, "  In session:  !help [topic], !h, !?, or help [topic]\n")
 	fmt.Fprintf(w, "%s\n", wrapHelpText("  Topics: "+strings.Join(helpTopicNames(), ", "), helpWrapWidth))
 }
