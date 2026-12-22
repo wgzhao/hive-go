@@ -338,7 +338,7 @@ hive ... --binary-format hex         # text、base64（默认）或 hex
 ## REPL
 
 提示符为 `hive-go (database)> `，续行提示符为 `      -> `。
-进入交互式 REPL 且未指定 `-S/--silent` 时，会在 stderr 打印一行入门提示：`Type !help for commands, !help <topic> for details.`。
+首次进入交互式 TTY REPL 且未指定 `-S/--silent` 时，会在 stderr 展示一份简短的「Next steps」快速上手清单，并在用户配置目录（`<user-config-dir>/hive-go/seen-hints`）写入已读标记以避免后续重复刷屏；之后随时可执行 `!hints` 重新查看，删除标记文件即可恢复首次展示。
 历史记录默认保存在 `~/.hive-go_history`（可通过 `--no-history` 禁用）。
 Tab 自动补全支持 Hive SQL 关键字、`!` 元命令、`!help`/`help` 帮助主题、`!set` 键/值、已保存的 `@alias` 连接别名以及懒加载缓存的库名/表名（执行 `USE <db>` 时自动刷新，也可随时通过 `!rehash` 手动刷新）。
 SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默认开启着色（可通过 `--color=never` 或 `NO_COLOR=1` 关闭），`!...` 元命令同样支持高亮。语法高亮不会影响批处理输出、历史文件或实际发送给服务端的 SQL 内容。
@@ -346,7 +346,7 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 ### 交互式帮助
 
 - **离线查看（无需连接服务端）**：直接运行 `hive-go help [topic]` 即可将命令概览或主题帮助输出到 stdout，不会连接 HiveServer2，也不加载 `.hiverc` 或初始化脚本（未知主题或多余参数向 stderr 报错并以退出码 2 退出）。CLI 命令行参数说明仍使用 `hive-go --help`。
-- **会话内查看（REPL 或脚本）**：输入 `!help`、`!h`、`!?` 或裸写 `help`（大小写不敏感；裸写 `help [topic]` 支持可选尾部 `;`，且仅在 SQL 缓冲区为空时识别），将同一份按用途分组的概览或主题详情输出到 stderr，不发起任何服务端查询：
+- **会话内查看（REPL 或脚本）**：输入 `!help`、`!h`、`!?`、裸写 `help` 或兼容调用形式 `help()` / `help("topic")` / `help('topic')`（大小写不敏感；裸写与调用形式均支持可选尾部 `;`，且仅在 SQL 缓冲区为空时识别），将同一份按用途分组的概览或主题详情输出到 stderr，不发起任何服务端查询；输入 `!hints` 可随时重新查看快速上手清单。拼错 `!` 命令或帮助主题时会自动给出最接近的拼写建议（`Did you mean ...?`），本地元命令参数校验失败也会附带一行 `Hint: run !help <topic> ...` 主题指引：
 
 - `connect`：连接 URL 三种前缀、认证/传输/TLS、`-c` 别名、`!connect`、`!reconnect`、`!dbinfo` 与密码来源优先级
 - `describe`：`!schemas`、`!tables [pattern]`、`!describe`/`!columns`、`!rehash`、`!dbinfo`
@@ -372,6 +372,7 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 !delimiter STR                   设置语句分隔符（默认 ;）
 !run <file>                      执行脚本文件（别名：!source）
 !history                         显示命令历史
+!hints                           显示快速上手“下一步”清单
 !record [file|off]               将查询结果输出录制到文件
 !script [file|off]               将执行过的 SQL 语句录制到文件
 !reset                           清空当前多行 SQL 缓冲区
@@ -395,7 +396,7 @@ SQL 输入基于 Hive 3.1/4.0 关键字集进行语法高亮。在终端中默�
 !timing [on|off]
 !logs [on|off]
 !progress [on|off]
-!help [topic]                    显示帮助概览或主题详情（别名：!h、!?；也支持 help [topic]）
+!help [topic]                    显示帮助概览或主题详情（别名：!h、!?；也支持 help [topic] / help("topic")）
 !quit                            退出（别名：!q、!exit；也支持 quit;/exit;）
 ```
 

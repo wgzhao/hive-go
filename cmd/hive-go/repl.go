@@ -120,8 +120,8 @@ func runREPL(ctx context.Context, state *replState) int {
 	defer signal.Stop(sigCh)
 	state.sigCh = sigCh
 
-	if !state.silent {
-		fmt.Fprintln(os.Stderr, replStartupHint)
+	if !state.silent && claimFirstRunHints(defaultHintsStatePath()) {
+		printHints(os.Stderr)
 	}
 
 	for {
@@ -173,8 +173,10 @@ func runREPL(ctx context.Context, state *replState) int {
 			continue
 		}
 		if pending.Len() == 0 {
-			if topic, ok := parseBareHelp(trimmed, state.delimiter); ok {
-				if err := state.handleHelp(topic); err != nil {
+			if topic, ok, err := parseBareHelp(trimmed, state.delimiter); ok {
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				} else if err := state.handleHelp(topic); err != nil {
 					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				}
 				continue

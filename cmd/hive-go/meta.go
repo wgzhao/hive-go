@@ -28,14 +28,20 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return true, nil
 	case "!help", "!h", "!?":
 		return false, s.handleHelp(rest)
+	case "!hints":
+		if len(args) > 0 {
+			return false, withTopicHint(fmt.Errorf("usage: !hints"), "shell")
+		}
+		printHints(os.Stderr)
+		return false, nil
 	case "!reset":
 		if len(args) > 0 {
-			return false, fmt.Errorf("usage: !reset")
+			return false, withTopicHint(fmt.Errorf("usage: !reset"), "shell")
 		}
 		return false, nil
 	case "!rehash":
 		if len(args) > 0 {
-			return false, fmt.Errorf("usage: !rehash")
+			return false, withTopicHint(fmt.Errorf("usage: !rehash"), "describe")
 		}
 		dbs, tables, err := s.completer.rehash(ctx)
 		if err != nil {
@@ -47,7 +53,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return false, nil
 	case "!schemas":
 		if len(args) > 0 {
-			return false, fmt.Errorf("usage: !schemas")
+			return false, withTopicHint(fmt.Errorf("usage: !schemas"), "describe")
 		}
 		return false, s.executeMetaSQL(ctx, "SHOW DATABASES")
 	case "!tables":
@@ -58,7 +64,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return false, s.executeMetaSQL(ctx, sql)
 	case "!columns", "!describe":
 		if len(args) == 0 {
-			return false, fmt.Errorf("usage: %s [extended|formatted] <table>", command)
+			return false, withTopicHint(fmt.Errorf("usage: %s [extended|formatted] <table>", command), "describe")
 		}
 		modifier := ""
 		tableArgs := args
@@ -75,33 +81,33 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		return false, s.executeMetaSQL(ctx, "DESCRIBE "+modifier+quoteTable(strings.Join(tableArgs, " ")))
 	case "!sh":
 		if rest == "" {
-			return false, fmt.Errorf("usage: !sh <command>")
+			return false, withTopicHint(fmt.Errorf("usage: !sh <command>"), "shell")
 		}
 		return false, s.runShellCommand(ctx, rest)
 	case "!connect":
 		return false, s.handleConnect(ctx, args)
 	case "!reconnect":
 		if len(args) > 0 {
-			return false, fmt.Errorf("usage: !reconnect")
+			return false, withTopicHint(fmt.Errorf("usage: !reconnect"), "connect")
 		}
 		return false, s.handleReconnect(ctx)
 	case "!outputformat":
 		if len(args) != 1 {
-			return false, fmt.Errorf("usage: !outputformat table|vertical|markdown|md|csv|tsv|dsv|json|jsonl")
+			return false, withTopicHint(fmt.Errorf("usage: !outputformat table|vertical|markdown|md|csv|tsv|dsv|json|jsonl"), "output")
 		}
 		return false, s.handleSet([]string{"outputformat", args[0]})
 	case "!delimiter":
 		if len(args) != 1 {
-			return false, fmt.Errorf("usage: !delimiter <string>")
+			return false, withTopicHint(fmt.Errorf("usage: !delimiter <string>"), "set")
 		}
 		if err := validateDelimiter(args[0]); err != nil {
-			return false, err
+			return false, withTopicHint(err, "set")
 		}
 		s.delimiter = args[0]
 		return false, nil
 	case "!run", "!source":
 		if rest == "" {
-			return false, fmt.Errorf("usage: %s <file>", command)
+			return false, withTopicHint(fmt.Errorf("usage: %s <file>", command), "script")
 		}
 		return s.runFile(ctx, rest)
 	case "!history":
@@ -122,7 +128,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n <= 0 {
-			return false, fmt.Errorf("!fetchsize requires a positive integer")
+			return false, withTopicHint(fmt.Errorf("!fetchsize requires a positive integer"), "set")
 		}
 		s.fetchSize = n
 		s.client.SetFetchSize(n)
@@ -134,7 +140,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		value, err := parseOnOff(args[0])
 		if err != nil {
-			return false, err
+			return false, withTopicHint(err, "set")
 		}
 		s.verbose = value
 		s.applyVerbose()
@@ -146,7 +152,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		value, err := parseOnOff(args[0])
 		if err != nil {
-			return false, err
+			return false, withTopicHint(err, "set")
 		}
 		s.timing = value
 		return false, nil
@@ -157,7 +163,7 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		value, err := parseOnOff(args[0])
 		if err != nil {
-			return false, err
+			return false, withTopicHint(err, "set")
 		}
 		s.showLogs = value
 		return false, nil
@@ -168,11 +174,14 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 		}
 		value, err := parseOnOff(args[0])
 		if err != nil {
-			return false, err
+			return false, withTopicHint(err, "set")
 		}
 		s.showProgress = value
 		return false, nil
 	default:
+		if sug := suggestMetaCommand(fields[0]); sug != "" {
+			return false, fmt.Errorf("unknown command %q (try !help for all commands, or !help <topic>)\nDid you mean %s?", fields[0], sug)
+		}
 		return false, fmt.Errorf("unknown command %q (try !help for all commands, or !help <topic>)", fields[0])
 	}
 }
@@ -227,7 +236,7 @@ func (s *replState) handleRecord(arg string) error {
 		return nil
 	}
 	if s.record != nil {
-		return fmt.Errorf("already recording to %s (use !record off)", s.record.Name())
+		return withTopicHint(fmt.Errorf("already recording to %s (use !record off)", s.record.Name()), "output")
 	}
 	f, err := os.Create(arg)
 	if err != nil {
@@ -252,7 +261,7 @@ func (s *replState) handleScript(arg string) error {
 		return nil
 	}
 	if s.scriptFile != nil {
-		return fmt.Errorf("already writing script to %s (use !script off)", s.scriptFile.Name())
+		return withTopicHint(fmt.Errorf("already writing script to %s (use !script off)", s.scriptFile.Name()), "shell")
 	}
 	f, err := os.Create(arg)
 	if err != nil {
@@ -328,7 +337,7 @@ func (s *replState) handleReconnect(ctx context.Context) error {
 
 func (s *replState) handleConnect(ctx context.Context, args []string) error {
 	if len(args) == 0 || len(args) > 3 {
-		return fmt.Errorf("usage: !connect <url|@alias> [user] [pass]")
+		return withTopicHint(fmt.Errorf("usage: !connect <url|@alias> [user] [pass]"), "connect")
 	}
 	rawURL := args[0]
 	if strings.HasPrefix(rawURL, "@") {
@@ -336,9 +345,9 @@ func (s *replState) handleConnect(ctx context.Context, args []string) error {
 		resolvedURL, ok := s.opts.beeline.LookupAlias(alias)
 		if !ok {
 			if names := s.opts.beeline.AliasNames(); len(names) > 0 {
-				return fmt.Errorf("unknown connection alias %q (available: %s)", alias, strings.Join(names, ", "))
+				return withTopicHint(fmt.Errorf("unknown connection alias %q (available: %s)", alias, strings.Join(names, ", ")), "connect")
 			}
-			return fmt.Errorf("unknown connection alias %q", alias)
+			return withTopicHint(fmt.Errorf("unknown connection alias %q", alias), "connect")
 		}
 		rawURL = resolvedURL
 	}
@@ -360,7 +369,7 @@ func (s *replState) handleConnect(ctx context.Context, args []string) error {
 	tmpVars := newVariables()
 	var urlSaslQop string
 	if err := applyURLString(rawURL, &cfg, tmpVars, sessionConf, &urlSaslQop, true); err != nil {
-		return err
+		return withTopicHint(err, "connect")
 	}
 	if !cfg.SSL {
 		cfg.SSLCAFile = ""
@@ -377,7 +386,7 @@ func (s *replState) handleConnect(ctx context.Context, args []string) error {
 	}
 	if cfg.Auth == hive.AuthLDAP && cfg.Password == "" {
 		if !isTerminal(os.Stdin) {
-			return fmt.Errorf("LDAP authentication requires a password")
+			return withTopicHint(fmt.Errorf("LDAP authentication requires a password"), "connect")
 		}
 		pw, err := promptPassword()
 		if err != nil {
@@ -469,25 +478,25 @@ func (s *replState) handleSet(args []string) error {
 			s.format = format
 			return nil
 		}
-		return fmt.Errorf("unsupported output format %q", value)
+		return withTopicHint(fmt.Errorf("unsupported output format %q", value), "output")
 	case "delimiterfordsv", "dsvdelimiter", "delimiter-for-dsv":
 		dsvDelim, err := parseDSVDelimiter(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.delimiterForDSV = dsvDelim
 		return nil
 	case "maxwidth", "max-width":
 		w, auto, err := parseMaxWidth(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.maxWidth = w
 		s.autoWidth = auto
 		return nil
 	case "delimiter":
 		if err := validateDelimiter(value); err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.delimiter = value
 		return nil
@@ -498,12 +507,12 @@ func (s *replState) handleSet(args []string) error {
 			s.opts.binaryFormat = format
 			return nil
 		default:
-			return fmt.Errorf("unsupported binary format %q", value)
+			return withTopicHint(fmt.Errorf("unsupported binary format %q", value), "set")
 		}
 	case "fetchsize":
 		n, err := strconv.Atoi(value)
 		if err != nil || n <= 0 {
-			return fmt.Errorf("fetchsize must be a positive integer")
+			return withTopicHint(fmt.Errorf("fetchsize must be a positive integer"), "set")
 		}
 		s.fetchSize = n
 		s.client.SetFetchSize(n)
@@ -511,7 +520,7 @@ func (s *replState) handleSet(args []string) error {
 	case "verbose":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.verbose = value
 		s.applyVerbose()
@@ -519,35 +528,35 @@ func (s *replState) handleSet(args []string) error {
 	case "timing":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.timing = value
 		return nil
 	case "logs":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.showLogs = value
 		return nil
 	case "progress":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.showProgress = value
 		return nil
 	case "header":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.noHeader = !value
 		return nil
 	case "tableprefix", "table-prefix", "showtableprefix", "show-table-prefix":
 		value, err := parseOnOff(value)
 		if err != nil {
-			return err
+			return withTopicHint(err, "set")
 		}
 		s.showTablePrefix = value
 		return nil
@@ -555,7 +564,7 @@ func (s *replState) handleSet(args []string) error {
 		s.nullString = value
 		return nil
 	default:
-		return fmt.Errorf("unknown setting %q", args[0])
+		return withTopicHint(fmt.Errorf("unknown setting %q", args[0]), "set")
 	}
 }
 

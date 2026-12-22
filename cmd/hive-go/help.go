@@ -1,17 +1,29 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
 
 const (
-	helpWrapWidth   = 80
-	replStartupHint = "Type !help for commands, !help <topic> for details."
+	helpWrapWidth      = 80
+	hintsStateDirName  = "hive-go"
+	hintsStateFileName = "seen-hints"
 )
+
+const hintsText = `Next steps:
+  !help [topic]          Show all commands or topic help (!hints repeats this)
+  SELECT 1;              Run a HiveQL query (terminate statements with ;)
+  !tables / !describe T  List tables or inspect a table schema
+  !outputformat csv      Switch output format (table, vertical, md, csv, json)
+  !help script           Batch scripts (-e/-f), variables, and !run/!source
+  Tab completes keywords, ! commands, and tables; !quit exits
+`
 
 type helpCommandEntry struct {
 	names []string // primary command and aliases (lowercase, with leading !)
@@ -157,6 +169,11 @@ var helpCommandGroups = []helpCommandGroup{
 				names: []string{"!history"},
 				usage: "!history",
 				desc:  "Show command history",
+			},
+			{
+				names: []string{"!hints"},
+				usage: "!hints",
+				desc:  "Show the quick-start next-steps checklist",
 			},
 			{
 				names: []string{"!reset"},
@@ -367,7 +384,8 @@ Notes:
 Navigate the interactive REPL with meta commands, completion, and history.
 
 Usage:
-  !help [topic]     !h / !? / help [topic]   Interactive help
+  !help [topic]     !h / !? / help [topic]   Interactive help (also help("t"))
+  !hints                                     Show quick-start checklist
   !schemas          !tables [pat]            !describe / !columns [mod] T
   !rehash           !dbinfo                  Metadata & completion cache
   !connect <t>      !reconnect               Switch or reopen HS2 session
@@ -455,7 +473,51 @@ var (
 		}
 		return dedupSorted(names)
 	}()
+
+	metaCommandCandidates = func() []suggestCandidate {
+		var out []suggestCandidate
+		for _, g := range helpCommandGroups {
+			for _, c := range g.commands {
+				for i, name := range c.names {
+					out = append(out, suggestCandidate{
+						key:     strings.TrimPrefix(strings.ToLower(name), "!"),
+						display: name,
+						primary: i == 0,
+					})
+				}
+			}
+		}
+		return out
+	}()
+
+	helpTopicCandidates = func() []suggestCandidate {
+		out := make([]suggestCandidate, 0, len(helpTopicList))
+		for _, t := range helpTopicList {
+			out = append(out, suggestCandidate{
+				key:     strings.ToLower(t.name),
+				display: t.name,
+				primary: true,
+			})
+		}
+		return out
+	}()
+
+	topicHintDescriptions = map[string]string{
+		"connect":  "for connection URLs, aliases, and options",
+		"describe": "for schema inspection commands",
+		"output":   "for supported formats and output options",
+		"script":   "for script execution and !run/!source usage",
+		"set":      "for valid settings and values",
+		"shell":    "for REPL commands and usage",
+		"sql":      "for SQL statements and variables",
+	}
 )
+
+type suggestCandidate struct {
+	key     string
+	display string
+	primary bool
+}
 
 func helpTopicNames() []string {
 	return sortedHelpTopicNames
@@ -463,6 +525,156 @@ func helpTopicNames() []string {
 
 func helpMetaCommandNames() []string {
 	return sortedMetaCommandNames
+}
+
+func printHints(w io.Writer) {
+	fmt.Fprint(w, hintsText)
+}
+
+// defaultHintsStatePath returns the per-user first-run marker path under
+// os.UserConfigDir (hive-go/seen-hints). It returns "" when no user config
+// directory can be resolved.
+func defaultHintsStatePath() string {
+	dir, err := os.UserConfigDir()
+	if err != nil || dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, hintsStateDirName, hintsStateFileName)
+}
+
+// claimFirstRunHints reports whether first-run REPL hints should be shown and,
+// when possible, records that they have been shown at path. A missing marker
+// (or an unwritable/unreadable location) returns true so startup still shows
+// hints once; write failures are silent and never block startup. An existing
+// marker returns false. The marker directory is created with mode 0700 and the
+// marker file with mode 0600.
+func claimFirstRunHints(path string) bool {
+	if path == "" {
+		return true
+	}
+	if _, err := os.Stat(path); err == nil {
+		return false
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return true
+	}
+	_ = os.Chmod(dir, 0700)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false
+		}
+		return true
+	}
+	_ = f.Chmod(0600)
+	_, _ = f.WriteString("1\n")
+	_ = f.Close()
+	return true
+}
+
+func withTopicHint(err error, topic string) error {
+	if err == nil {
+		return nil
+	}
+	if desc, ok := topicHintDescriptions[topic]; ok {
+		return fmt.Errorf("%w\nHint: run !help %s %s.", err, topic, desc)
+	}
+	return fmt.Errorf("%w\nHint: run !help %s for details.", err, topic)
+}
+
+func suggestMetaCommand(raw string) string {
+	key := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(raw)), "!")
+	return suggestClosest(key, metaCommandCandidates)
+}
+
+func suggestHelpTopic(raw string) string {
+	key := strings.ToLower(strings.TrimSpace(raw))
+	return suggestClosest(key, helpTopicCandidates)
+}
+
+// suggestClosest finds the closest candidate within edit distance <= 2 using
+// restricted Damerau-Levenshtein distance. Short inputs/candidates (<= 3 runes)
+// require distance <= 1 and single-character inputs/aliases are excluded to
+// prevent noisy false positives. Ties break by smallest distance, primary name
+// over alias, then lexicographical order.
+func suggestClosest(got string, candidates []suggestCandidate) string {
+	gl := len([]rune(got))
+	if gl < 2 {
+		return ""
+	}
+	var best suggestCandidate
+	bestDist := 3
+	found := false
+
+	for _, cand := range candidates {
+		cl := len([]rune(cand.key))
+		if cl < 2 || cand.key == got {
+			continue
+		}
+		maxDist := 2
+		if gl <= 3 || cl <= 3 {
+			maxDist = 1
+		}
+		d := damerauLevenshtein(got, cand.key)
+		if d > maxDist {
+			continue
+		}
+		if !found ||
+			d < bestDist ||
+			(d == bestDist && cand.primary && !best.primary) ||
+			(d == bestDist && cand.primary == best.primary && cand.display < best.display) {
+			best = cand
+			bestDist = d
+			found = true
+		}
+	}
+	if !found {
+		return ""
+	}
+	return best.display
+}
+
+// damerauLevenshtein computes the Optimal String Alignment (restricted
+// Damerau-Levenshtein) distance between two lowercase strings, treating
+// adjacent transpositions (e.g. histroy <-> history, conenct <-> connect) as
+// edit distance 1.
+func damerauLevenshtein(a, b string) int {
+	ra := []rune(a)
+	rb := []rune(b)
+	la, lb := len(ra), len(rb)
+	if la == 0 {
+		return lb
+	}
+	if lb == 0 {
+		return la
+	}
+
+	d := make([][]int, la+1)
+	for i := range d {
+		d[i] = make([]int, lb+1)
+		d[i][0] = i
+	}
+	for j := 0; j <= lb; j++ {
+		d[0][j] = j
+	}
+
+	for i := 1; i <= la; i++ {
+		for j := 1; j <= lb; j++ {
+			cost := 0
+			if ra[i-1] != rb[j-1] {
+				cost = 1
+			}
+			m := min(d[i-1][j]+1, min(d[i][j-1]+1, d[i-1][j-1]+cost))
+			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
+				if t := d[i-2][j-2] + 1; t < m {
+					m = t
+				}
+			}
+			d[i][j] = m
+		}
+	}
+	return d[la][lb]
 }
 
 func (s *replState) handleHelp(topic string) error {
@@ -500,7 +712,7 @@ func printHelpOverview(w io.Writer) {
 	var b strings.Builder
 	b.WriteString("Help:\n")
 	b.WriteString("  !help [topic] / !? [topic]  Show this overview or topic help (alias: !h)\n")
-	b.WriteString("  help [topic]                Same when SQL buffer is empty (trailing ; ok)\n")
+	b.WriteString("  help [topic] / help(\"t\")    Same when SQL buffer is empty (trailing ; ok)\n")
 
 	const cmdColWidth = 34
 	for _, group := range helpCommandGroups {
@@ -545,11 +757,16 @@ func printHelpOverview(w io.Writer) {
 }
 
 func printHelpTopic(w io.Writer, topic string) error {
-	key := strings.ToLower(strings.TrimSpace(topic))
+	trimmed := strings.TrimSpace(topic)
+	key := strings.ToLower(trimmed)
 	entry, ok := helpTopicsByName[key]
 	if !ok {
+		if sug := suggestHelpTopic(trimmed); sug != "" {
+			return fmt.Errorf("unknown help topic %q\nDid you mean %s?\nAvailable topics: %s",
+				trimmed, sug, strings.Join(sortedHelpTopicNames, ", "))
+		}
 		return fmt.Errorf("unknown help topic %q\nAvailable topics: %s",
-			strings.TrimSpace(topic), strings.Join(sortedHelpTopicNames, ", "))
+			trimmed, strings.Join(sortedHelpTopicNames, ", "))
 	}
 
 	var b strings.Builder
@@ -575,34 +792,82 @@ func printHelpTopic(w io.Writer, topic string) error {
 	return nil
 }
 
-// parseBareHelp recognizes a standalone "help" or "help <topic>" line
-// (case-insensitive, with an optional trailing ";" or configured delimiter).
-// Callers must only invoke it when the multi-line SQL buffer is empty.
-func parseBareHelp(trimmed, delimiter string) (topic string, ok bool) {
+// parseBareHelp recognizes standalone help forms when the multi-line SQL buffer
+// is empty: "help", "help <topic>", "help()", "help(\"topic\")", and
+// "help('topic')" (case-insensitive, with an optional trailing ";" or active
+// delimiter). Malformed call forms such as help("a","b"), help("sql, or
+// help(sql) return ok=true with a usage error so they are never sent as SQL.
+func parseBareHelp(trimmed, delimiter string) (topic string, ok bool, err error) {
 	s := strings.TrimSpace(trimmed)
 	if s == "" {
-		return "", false
+		return "", false, nil
 	}
 	if delimiter != "" && delimiter != ";" && strings.HasSuffix(s, delimiter) {
 		s = strings.TrimSpace(strings.TrimSuffix(s, delimiter))
 	} else if strings.HasSuffix(s, ";") {
 		s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
 	}
-	fields := strings.Fields(s)
-	if len(fields) == 0 || !strings.EqualFold(fields[0], "help") {
-		return "", false
+	if len(s) < 4 || !strings.EqualFold(s[:4], "help") {
+		return "", false, nil
 	}
-	if len(fields) == 1 {
-		return "", true
+	rest := s[4:]
+	if rest == "" {
+		return "", true, nil
 	}
-	if len(fields) == 2 {
-		tok := fields[1]
-		if strings.HasPrefix(tok, "=") || strings.HasPrefix(tok, "(") {
-			return "", false
+	switch rest[0] {
+	case '(':
+		topic, err := parseHelpCall(rest)
+		return topic, true, err
+	case ' ', '\t':
+		after := strings.TrimSpace(rest)
+		if after == "" {
+			return "", true, nil
 		}
-		return tok, true
+		if strings.HasPrefix(after, "(") {
+			topic, err := parseHelpCall(after)
+			return topic, true, err
+		}
+		if strings.HasPrefix(after, "=") {
+			return "", false, nil
+		}
+		fields := strings.Fields(after)
+		if len(fields) == 1 {
+			return fields[0], true, nil
+		}
+		return "", false, nil
+	default:
+		return "", false, nil
 	}
-	return "", false
+}
+
+func parseHelpCall(rest string) (string, error) {
+	if !strings.HasSuffix(rest, ")") {
+		return "", helpCallUsageError()
+	}
+	inner := strings.TrimSpace(rest[1 : len(rest)-1])
+	if inner == "" {
+		return "", nil
+	}
+	if len(inner) < 2 {
+		return "", helpCallUsageError()
+	}
+	quote := inner[0]
+	if (quote != '"' && quote != '\'') || inner[len(inner)-1] != quote {
+		return "", helpCallUsageError()
+	}
+	content := inner[1 : len(inner)-1]
+	if strings.ContainsRune(content, rune(quote)) {
+		return "", helpCallUsageError()
+	}
+	topic := strings.TrimSpace(content)
+	if topic == "" {
+		return "", helpCallUsageError()
+	}
+	return topic, nil
+}
+
+func helpCallUsageError() error {
+	return fmt.Errorf("usage: help() or help(\"<topic>\")\nHint: run !help for all commands and topics.")
 }
 
 // wrapHelpText wraps lines to at most width terminal display columns while

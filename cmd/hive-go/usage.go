@@ -102,6 +102,6 @@ func printUsage(w io.Writer) {
 	fmt.Fprint(w, usageText)
 	fmt.Fprintf(w, "\nInteractive help:\n")
 	fmt.Fprintf(w, "  Offline:     hive-go help [topic]\n")
-	fmt.Fprintf(w, "  In session:  !help [topic], !h, !?, or help [topic]\n")
+	fmt.Fprintf(w, "  In session:  !help [topic], !h, !?, !hints, help [topic], help(\"topic\")\n")
 	fmt.Fprintf(w, "%s\n", wrapHelpText("  Topics: "+strings.Join(helpTopicNames(), ", "), helpWrapWidth))
 }
