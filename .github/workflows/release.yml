@@ -67,12 +67,45 @@ jobs:
             tar -czf "$name.tar.gz" "$name"
           fi
 
+      - name: Install nFPM
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NFPM_VERSION="v2.49.2"
+          NFPM_ARCHIVE="nfpm_${NFPM_VERSION#v}_Linux_x86_64.tar.gz"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "${TMPDIR}"' EXIT
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/${NFPM_ARCHIVE}" -o "${TMPDIR}/${NFPM_ARCHIVE}"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VERSION}/checksums.txt" -o "${TMPDIR}/checksums.txt"
+          (cd "${TMPDIR}" && sha256sum -c --ignore-missing checksums.txt)
+          tar -C "${TMPDIR}" -xzf "${TMPDIR}/${NFPM_ARCHIVE}" nfpm
+          sudo install -m 0755 "${TMPDIR}/nfpm" /usr/local/bin/nfpm
+          nfpm --version
+
+      - name: Build deb and rpm packages
+        if: matrix.goos == 'linux'
+        env:
+          GOARCH: ${{ matrix.goarch }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          BIN_PATH="hive-go-${TAG}-linux-${GOARCH}/hive-go"
+          GOARCH="${GOARCH}" VERSION="${VERSION}" BIN_PATH="${BIN_PATH}" \
+            nfpm package --config nfpm.yaml --packager deb --target .
+          GOARCH="${GOARCH}" VERSION="${VERSION}" BIN_PATH="${BIN_PATH}" \
+            nfpm package --config nfpm.yaml --packager rpm --target .
+
       - uses: actions/upload-artifact@v4
         with:
           name: hive-go-${{ matrix.goos }}-${{ matrix.goarch }}
           path: |
             hive-go-*.tar.gz
             hive-go-*.zip
+            hive-go_*.deb
+            hive-go-*.rpm
 
   release:
     needs: build
@@ -99,7 +132,7 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          sha256sum hive-go-*.tar.gz hive-go-*.zip > checksums.txt
+          sha256sum hive-go-*.tar.gz hive-go-*.zip *.deb *.rpm > checksums.txt
           cat checksums.txt
 
       - name: Extract Release Notes from CHANGELOG.md
@@ -125,6 +158,7 @@ jobs:
             echo "### Install"
             echo ""
             echo "- **Homebrew:** \`brew install wgzhao/tap/hive-go\` (or \`brew upgrade hive-go\`)"
+            echo "- **Linux packages:** \`sudo apt install ./hive-go_*.deb\` (Debian/Ubuntu) or \`sudo dnf install ./hive-go-*.rpm\` (RHEL/CentOS/Fedora)"
             echo "- **Go:** \`go install github.com/${GITHUB_REPOSITORY}/cmd/hive-go@${TAG}\`"
             echo "- **Prebuilt binaries:** Download the archive for your platform below and verify with \`sha256sum -c --ignore-missing checksums.txt\`."
             echo ""
@@ -144,7 +178,25 @@ jobs:
           files: |
             dist/hive-go-*.tar.gz
             dist/hive-go-*.zip
+            dist/*.deb
+            dist/*.rpm
             dist/checksums.txt
+
+      - name: Upload packages to Gemfury
+        env:
+          FURY_TOKEN: ${{ secrets.FURY_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${FURY_TOKEN}" ]; then
+            echo "FURY_TOKEN not set; skipping Gemfury upload."
+            exit 0
+          fi
+          for pkg in dist/*.deb dist/*.rpm; do
+            curl --fail-with-body -sS \
+              -F "package=@${pkg}" \
+              "https://${FURY_TOKEN}@push.fury.io/xplore/"
+          done
 
       - name: Warm Go module proxy for pkg.go.dev
         working-directory: /tmp
