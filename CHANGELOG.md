@@ -5,6 +5,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-25
+
+### Added
+
+- `!edit [file]` meta command (alias: `!e`) to open the last executed SQL
+  statement (preserving its original multi-line formatting) or a specified file
+  in `$VISUAL` / `$EDITOR` (falling back to `vi` on Unix/macOS and `notepad` on
+  Windows) and execute it after saving. Empty or unchanged buffers are skipped,
+  queued `SIGINT` from interactive editors is drained before execution, and
+  edited SQL is recorded in REPL history.
+
+### Changed
+
+- Multi-line SQL statements in the interactive REPL are now collapsed into a
+  single history entry when completed instead of saving each line separately,
+  so pressing Up recalls and re-runs the entire statement in one step. Inline
+  `--` comments are stripped safely, multi-line block comments fold cleanly,
+  literal newlines inside quoted string literals are escaped as `\n`/`\r`, and
+  aborted multi-line buffers (`!reset` or `Ctrl-C`) are not saved to history.
+
 ## [0.8.0] - 2026-12-22
 
 ### Added
@@ -299,7 +319,8 @@ go install github.com/wgzhao/hive-go/cmd/hive@v0.1.0
 Prebuilt archives for Linux, macOS, and Windows (`amd64` and `arm64`) are
 attached to the release, together with `checksums.txt`.
 
-[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/wgzhao/hive-go/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/wgzhao/hive-go/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/wgzhao/hive-go/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/wgzhao/hive-go/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/wgzhao/hive-go/compare/v0.5.0...v0.6.0
