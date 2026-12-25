@@ -5,7 +5,8 @@
 ## REPL 基础体验
 
 - **提示符**：`hive-go (database)> `，续行提示符为 `      -> `。
-- **命令历史**：默认保存在 `~/.hive-go_history`（可通过 `--history-file FILE` 指定路径或 `--no-history` 禁用）。
+- **命令历史**：默认保存在 `~/.hive-go_history`（可通过 `--history-file FILE` 指定路径或 `--no-history` 禁用）。多行 SQL 在语句完整后会自动合并为单条历史记录，按一次上方向键即可召回整条 SQL。
+- **外部编辑器（`!edit` / `!e`）**：使用 `$VISUAL` / `$EDITOR`（默认回退到 `vi` 或 `notepad`）打开上一条执行过的原始多行 SQL 或指定脚本文件，保存退出后自动执行；未修改或清空内容时不会误执行。
 - **Tab 自动补全**：支持 Hive SQL 关键字、`!` 元命令、`!help`/`help` 帮助主题、`!set` 键/值、已保存的 `@alias` 连接别名以及懒加载缓存的库名/表名（执行 `USE <db>` 时自动刷新，也可随时通过 `!rehash` 手动刷新）。
 - **SQL 语法高亮**：基于 Hive 3.1/4.0 关键字集在终端中默认开启着色（`--color auto|always|never`，可通过 `NO_COLOR=1` 关闭），`!` 元命令同样支持高亮。语法高亮不会影响批处理输出、历史文件或实际发送给服务端的 SQL 内容。
 - **多行与多语句 SQL**：语句以 `;`（或 `--delimiter` 指定的分隔符）结尾，支持单行/文件多语句；SQL 切分器能正确识别单/双引号、反引号、`--` 与 `/* */` 注释、反斜杠转义和双写引号转义。
@@ -45,6 +46,7 @@
 !outputformat FMT                table、vertical、markdown、md、csv、tsv、dsv、json 或 jsonl
 !delimiter STR                   设置语句分隔符（默认 ;）
 !run <file>                      执行脚本文件（别名：!source）
+!edit [file]                     在 $VISUAL/$EDITOR 中编辑上条 SQL 或文件并执行（别名：!e）
 !history                         显示命令历史
 !hints                           显示快速上手“下一步”清单
 !record [file|off]               将查询结果输出录制到文件
