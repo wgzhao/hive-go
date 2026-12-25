@@ -1604,6 +1604,30 @@ with open(os.path.join(ro_base, "hive-go"), "w", encoding="utf-8") as f:
 code_ro, _, err_ro = run_session(ro_home, ["--no-history"], [([b"!quit\n"], None)])
 assert code_ro == 0, f"unwritable config blocked startup (exit {code_ro}): {err_ro!r}"
 assert "Next steps:" in err_ro, f"unwritable config did not show hints: {err_ro!r}"
+
+# 7. Multi-line SQL is saved as a single collapsed history entry and can be
+#    recalled and re-executed with one Up arrow press; aborted input (!reset)
+#    is not saved.
+ml_hist = hist_file + "_multiline"
+if os.path.exists(ml_hist):
+    os.remove(ml_hist)
+code_ml, out_ml, err_ml = run_session(
+    pty_home,
+    ["-S", "--output-format", "csv", "--no-header", "--history-file", ml_hist],
+    [
+        ([b"SELECT\n", b"  -- inline comment\n", b"  100 + 23 AS ml_val;\n"],
+         lambda o, e: o.count(b"123") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"123")),
+        ([b"\x1b[A", b"\n"],
+         lambda o, e: o.count(b"123") >= 2 and o.rfind(b"hive-go (") > o.rfind(b"123")),
+        ([b"SELECT\n", b"  'aborted'\n", b"!reset\n"],
+         lambda o, e: b"!reset" in o and o.rfind(b"hive-go (") > o.rfind(b"!reset")),
+        ([b"!quit\n"], None),
+    ],
+)
+assert code_ml == 0, f"multiline history REPL failed (exit {code_ml}): out={out_ml!r} err={err_ml!r}"
+assert out_ml.count("123") == 2, f"expected recalled multi-line SQL to execute twice, got out={out_ml!r}"
+ml_lines = [ln for ln in open(ml_hist, "r", encoding="utf-8").read().splitlines() if ln]
+assert ml_lines == ["SELECT 100 + 23 AS ml_val;", "!quit"], f"unexpected multiline history: {ml_lines!r}"
 PY
   if run_case help_repl_pty 0 \
     "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history' '$ARTIFACTS/pty-home'"; then
