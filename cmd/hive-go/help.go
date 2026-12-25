@@ -398,7 +398,7 @@ Notes:
   - Tab completes SQL keywords, ! meta commands, !help/help topics, !set keys
     and values, @alias connections, and lazily cached DB/table names.
   - History defaults to ~/.hive-go_history (--history-file FILE, --no-history);
-    !history prints saved entries.
+    multi-line statements are saved as one entry and !history prints them.
   - Multi-line SQL prompts with "      -> "; !reset clears the pending buffer.
   - Syntax highlighting is automatic on terminals (--color auto|always|never;
     NO_COLOR=1 disables it).

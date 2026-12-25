@@ -96,12 +96,13 @@ func runREPL(ctx context.Context, state *replState) int {
 
 	state.completer.pending = func() string { return pending.String() }
 	rlConfig := &readline.Config{
-		Prompt:            state.prompt(),
-		HistoryFile:       opts.historyFile,
-		HistorySearchFold: true,
-		AutoComplete:      state.completer,
-		InterruptPrompt:   "^C",
-		EOFPrompt:         "exit",
+		Prompt:                 state.prompt(),
+		HistoryFile:            opts.historyFile,
+		HistorySearchFold:      true,
+		DisableAutoSaveHistory: true,
+		AutoComplete:           state.completer,
+		InterruptPrompt:        "^C",
+		EOFPrompt:              "exit",
 	}
 	if state.highlight {
 		rlConfig.Painter = &sqlPainter{pending: func() string { return pending.String() }}
@@ -114,6 +115,8 @@ func runREPL(ctx context.Context, state *replState) int {
 	defer rl.Close()
 	defer state.stopRecording()
 	defer state.stopScript()
+
+	hist := newReplHistory(rl, opts.historyFile)
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt)
@@ -137,7 +140,9 @@ func runREPL(ctx context.Context, state *replState) int {
 		}
 		if errors.Is(err, io.EOF) {
 			if strings.TrimSpace(pending.String()) != "" {
-				if err := state.executeScript(ctx, pending.String()); err != nil && !errors.Is(err, errQuit) {
+				script := pending.String()
+				hist.save(collapseSQLForHistory(script))
+				if err := state.executeScript(ctx, script); err != nil && !errors.Is(err, errQuit) {
 					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				}
 			}
@@ -147,16 +152,22 @@ func runREPL(ctx context.Context, state *replState) int {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			return 1
 		}
+		if line != "" {
+			hist.canReset = true
+		}
 
 		trimmed := strings.TrimSpace(line)
 		if pending.Len() > 0 && strings.EqualFold(trimmed, "!reset") {
 			pending.Reset()
+			hist.resetCursor()
 			continue
 		}
 		if pending.Len() == 0 && trimmed == "" {
+			hist.resetCursor()
 			continue
 		}
 		if pending.Len() == 0 && strings.HasPrefix(trimmed, "!") {
+			hist.save(trimmed)
 			expanded, err := state.vars.expand(trimmed)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -174,6 +185,7 @@ func runREPL(ctx context.Context, state *replState) int {
 		}
 		if pending.Len() == 0 {
 			if topic, ok, err := parseBareHelp(trimmed, state.delimiter); ok {
+				hist.save(trimmed)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				} else if err := state.handleHelp(topic); err != nil {
@@ -183,16 +195,19 @@ func runREPL(ctx context.Context, state *replState) int {
 			}
 		}
 		if pending.Len() == 0 && isBareQuit(trimmed, state.delimiter) {
+			hist.save(trimmed)
 			return 0
 		}
 
 		pending.WriteString(line)
 		pending.WriteByte('\n')
 		if !sqlsplit.CompleteWith(pending.String(), state.delimiter) {
+			hist.resetCursor()
 			continue
 		}
 		script := pending.String()
 		pending.Reset()
+		hist.save(collapseSQLForHistory(script))
 		if err := state.executeScript(ctx, script); err != nil {
 			if errors.Is(err, errQuit) {
 				return 0
@@ -200,6 +215,240 @@ func runREPL(ctx context.Context, state *replState) int {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		}
 	}
+}
+
+// replHistory manages explicit readline history commits when
+// DisableAutoSaveHistory is enabled, so multi-line SQL is saved as a single
+// entry once completed rather than line by line.
+type replHistory struct {
+	rl       *readline.Instance
+	canReset bool
+}
+
+func newReplHistory(rl *readline.Instance, historyFile string) *replHistory {
+	canReset := false
+	if historyFile != "" {
+		if _, err := os.Stat(historyFile); err == nil {
+			canReset = true
+		}
+	}
+	return &replHistory{rl: rl, canReset: canReset}
+}
+
+func (h *replHistory) resetCursor() {
+	if !h.canReset {
+		return
+	}
+	// With DisableAutoSaveHistory=true, Up/Down leaves chzyer/readline's
+	// internal cursor pointing at an older entry, which would cause
+	// opHistory.New() to discard our explicit SaveHistory argument and commit
+	// that entry's Tmp buffer instead. Passing "" takes the len==0 fast path
+	// that moves the cursor back to the tail and bumps historyVer without
+	// writing to disk.
+	_ = h.rl.SaveHistory("")
+}
+
+func (h *replHistory) save(entry string) {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return
+	}
+	h.resetCursor()
+	_ = h.rl.SaveHistory(entry)
+	h.canReset = true
+}
+
+// collapseSQLForHistory folds a completed SQL script into a single-line
+// history entry compatible with line-oriented readline history files.
+//
+// Single-line inputs are returned verbatim (trimmed). For multi-line inputs:
+//   - Whitespace runs outside quotes and comments collapse to a single space.
+//   - Inline "--" comments followed by a newline are stripped so they cannot
+//     comment out subsequent SQL; a trailing "--" comment on the final line is
+//     kept as-is.
+//   - Multi-line block comments ("/* ... */") have internal newlines collapsed.
+//   - Literal newlines inside single- or double-quoted strings are escaped as
+//     "\n" (and "\r") so Hive evaluates the recalled query identically.
+func collapseSQLForHistory(script string) string {
+	trimmed := strings.TrimSpace(script)
+	if trimmed == "" || !strings.ContainsAny(trimmed, "\r\n") {
+		return trimmed
+	}
+
+	const (
+		normal = iota
+		singleQuote
+		doubleQuote
+		backtick
+		blockComment
+	)
+
+	var out strings.Builder
+	out.Grow(len(trimmed))
+	state := normal
+	escaped := false
+	pendingSpace := false
+	blockPendingSpace := false
+
+	emitSpace := func() {
+		if pendingSpace && out.Len() > 0 {
+			out.WriteByte(' ')
+		}
+		pendingSpace = false
+	}
+
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		switch state {
+		case normal:
+			if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+				if out.Len() > 0 {
+					pendingSpace = true
+				}
+				continue
+			}
+			if c == '-' && i+1 < len(trimmed) && trimmed[i+1] == '-' {
+				nl := strings.IndexAny(trimmed[i+2:], "\r\n")
+				if nl < 0 {
+					emitSpace()
+					out.WriteString(trimmed[i:])
+					return out.String()
+				}
+				i += 2 + nl
+				if trimmed[i] == '\r' && i+1 < len(trimmed) && trimmed[i+1] == '\n' {
+					i++
+				}
+				if out.Len() > 0 {
+					pendingSpace = true
+				}
+				continue
+			}
+			if c == '/' && i+1 < len(trimmed) && trimmed[i+1] == '*' {
+				emitSpace()
+				out.WriteString("/*")
+				state = blockComment
+				blockPendingSpace = false
+				i++
+				continue
+			}
+			emitSpace()
+			out.WriteByte(c)
+			switch c {
+			case '\'':
+				state = singleQuote
+			case '"':
+				state = doubleQuote
+			case '`':
+				state = backtick
+			}
+
+		case singleQuote, doubleQuote:
+			if escaped {
+				escaped = false
+				switch c {
+				case '\n':
+					out.WriteByte('n')
+				case '\r':
+					out.WriteByte('r')
+				default:
+					out.WriteByte(c)
+				}
+				continue
+			}
+			switch c {
+			case '\\':
+				out.WriteByte(c)
+				escaped = true
+			case '\r':
+				if i+1 < len(trimmed) && trimmed[i+1] == '\n' {
+					i++
+					out.WriteString(`\n`)
+				} else {
+					out.WriteString(`\r`)
+				}
+			case '\n':
+				out.WriteString(`\n`)
+			case '\'':
+				out.WriteByte(c)
+				if state == singleQuote {
+					if i+1 < len(trimmed) && trimmed[i+1] == '\'' {
+						out.WriteByte('\'')
+						i++
+					} else {
+						state = normal
+					}
+				}
+			case '"':
+				out.WriteByte(c)
+				if state == doubleQuote {
+					if i+1 < len(trimmed) && trimmed[i+1] == '"' {
+						out.WriteByte('"')
+						i++
+					} else {
+						state = normal
+					}
+				}
+			default:
+				out.WriteByte(c)
+			}
+
+		case backtick:
+			if escaped {
+				escaped = false
+				if c == '\r' || c == '\n' {
+					out.WriteByte(' ')
+				} else {
+					out.WriteByte(c)
+				}
+				continue
+			}
+			switch c {
+			case '\\':
+				out.WriteByte(c)
+				escaped = true
+			case '\r':
+				if i+1 < len(trimmed) && trimmed[i+1] == '\n' {
+					i++
+				}
+				out.WriteByte(' ')
+			case '\n':
+				out.WriteByte(' ')
+			case '`':
+				out.WriteByte(c)
+				if i+1 < len(trimmed) && trimmed[i+1] == '`' {
+					out.WriteByte('`')
+					i++
+				} else {
+					state = normal
+				}
+			default:
+				out.WriteByte(c)
+			}
+
+		case blockComment:
+			if c == '*' && i+1 < len(trimmed) && trimmed[i+1] == '/' {
+				if blockPendingSpace {
+					out.WriteByte(' ')
+					blockPendingSpace = false
+				}
+				out.WriteString("*/")
+				state = normal
+				i++
+				continue
+			}
+			if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+				blockPendingSpace = true
+				continue
+			}
+			if blockPendingSpace {
+				out.WriteByte(' ')
+				blockPendingSpace = false
+			}
+			out.WriteByte(c)
+		}
+	}
+
+	return out.String()
 }
 
 func (s *replState) prompt() string {
