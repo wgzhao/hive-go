@@ -1651,36 +1651,36 @@ with open(edit_script, "w", encoding="utf-8") as f:
         "    test \"$(wc -l < \"$1\")\" -ge 2\n"
         "    printf 'SELECT\\n  100 + 77 AS ml_val;\\n' > \"$1\"\n"
         "    ;;\n"
-        "  *'200 + 1'*)\n"
-        "    printf 'SELECT 200 + 2 AS file_val;\\n' > \"$1\"\n"
+        "  *'200 + 81'*)\n"
+        "    printf 'SELECT 200 + 89 AS file_val;\\n' > \"$1\"\n"
         "    ;;\n"
         "esac\n"
     )
 os.chmod(edit_script, 0o700)
 edit_file = os.path.join(pty_home, "edit_target.sql")
 with open(edit_file, "w", encoding="utf-8") as f:
-    f.write("SELECT 200 + 1 AS file_val;\n")
+    f.write("SELECT 200 + 81 AS file_val;\n")
 
 code_ed, out_ed, err_ed = run_session(
     pty_home,
     ["-S", "--output-format", "csv", "--no-header", "--history-file", edit_hist],
     [
         ([b"SELECT\n", b"  100 + 23 AS ml_val;\n"],
-         lambda o, e: o.count(b"123") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"123")),
+         lambda o, e: o.count(b"\n123\r\n") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"\n123\r\n")),
         ([b"!edit\n"],
-         lambda o, e: o.count(b"177") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"177")),
+         lambda o, e: o.count(b"\n177\r\n") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"\n177\r\n")),
         ([b"\x1b[A", b"\n"],
-         lambda o, e: o.count(b"177") >= 2 and o.rfind(b"hive-go (") > o.rfind(b"177")),
+         lambda o, e: o.count(b"\n177\r\n") >= 2 and o.rfind(b"hive-go (") > o.rfind(b"\n177\r\n")),
         ([f"!e {edit_file}\n".encode("utf-8")],
-         lambda o, e: o.count(b"202") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"202")),
+         lambda o, e: o.count(b"\n289\r\n") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"\n289\r\n")),
         ([b"!quit\n"], None),
     ],
     extra_env={"VISUAL": edit_script, "EDITOR": None},
 )
 assert code_ed == 0, f"!edit REPL failed (exit {code_ed}): out={out_ed!r} err={err_ed!r}"
-assert out_ed.count("177") == 2, f"expected !edit query + Up recall to output 177 twice: {out_ed!r}"
-assert out_ed.count("202") == 1, f"expected !e <file> to output 202 once: {out_ed!r}"
-assert "200 + 2" in open(edit_file, "r", encoding="utf-8").read(), "edited file was not preserved"
+assert out_ed.count("\n177\r\n") == 2, f"expected !edit query + Up recall to output 177 twice: {out_ed!r}"
+assert out_ed.count("\n289\r\n") == 1, f"expected !e <file> to output 289 once: {out_ed!r}"
+assert "200 + 89" in open(edit_file, "r", encoding="utf-8").read(), "edited file was not preserved"
 ed_lines = [ln for ln in open(edit_hist, "r", encoding="utf-8").read().splitlines() if ln]
 assert "SELECT 100 + 77 AS ml_val;" in ed_lines, f"edited SQL missing from history: {ed_lines!r}"
 
@@ -1689,7 +1689,7 @@ code_noop, out_noop, err_noop = run_session(
     ["--output-format", "csv", "--no-header", "--no-history"],
     [
         ([b"SELECT 50 + 5;\n"],
-         lambda o, e: o.count(b"55") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"55")),
+         lambda o, e: o.count(b"\n55\r\n") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"\n55\r\n")),
         ([b"!e\n"],
          lambda o, e: b"Edit unchanged; not executed" in e and o.rfind(b"hive-go (") > o.rfind(b"!e")),
         ([b"!quit\n"], None),
@@ -1697,7 +1697,7 @@ code_noop, out_noop, err_noop = run_session(
     extra_env={"VISUAL": "true", "EDITOR": None},
 )
 assert code_noop == 0, f"!e unchanged check failed (exit {code_noop}): out={out_noop!r} err={err_noop!r}"
-assert out_noop.count("55") == 1, f"unchanged !e should not re-execute query: {out_noop!r}"
+assert out_noop.count("\n55\r\n") == 1, f"unchanged !e should not re-execute query: {out_noop!r}"
 PY
   if run_case help_repl_pty 0 \
     "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history' '$ARTIFACTS/pty-home'"; then
