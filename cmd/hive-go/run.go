@@ -123,6 +123,7 @@ func (s *replState) runScriptWithOpts(ctx context.Context, script string, force,
 		}
 		statement := pending.String()
 		pending.Reset()
+		s.lastSQL = strings.TrimSpace(statement)
 		executed = true
 		subFailed, err := s.executeScriptStatements(ctx, statement, force)
 		failed = failed || subFailed
@@ -137,6 +138,7 @@ func (s *replState) runScriptWithOpts(ctx context.Context, script string, force,
 		return false, fmt.Errorf("read script: %w", err)
 	}
 	if strings.TrimSpace(pending.String()) != "" {
+		s.lastSQL = strings.TrimSpace(pending.String())
 		executed = true
 		subFailed, err := s.executeScriptStatements(ctx, pending.String(), force)
 		failed = failed || subFailed

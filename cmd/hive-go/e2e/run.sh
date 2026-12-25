@@ -1063,7 +1063,7 @@ if run_case help_overview 0 \
     '!schemas' '!tables' '!describe' '!columns' '!rehash' '!dbinfo' \
     '!connect' '!reconnect' '!outputformat' '!record' '!script' \
     '!set' '!delimiter' '!fetchsize' '!verbose' '!timing' '!logs' '!progress' \
-    '!run' '!source' '!history' '!hints' '!reset' '!sh' '!help' '!h' '!?' \
+    '!run' '!source' '!edit' '!e' '!history' '!hints' '!reset' '!sh' '!help' '!h' '!?' \
     '!quit' '!q' '!exit' 'help("t")' \
     'Help topics:' 'More help:' \
     'connect' 'describe' 'output' 'script' 'set' 'shell' 'sql'; do
@@ -1435,10 +1435,16 @@ def config_base_for(home):
 def marker_path_for(home):
     return os.path.join(config_base_for(home), "hive-go", "seen-hints")
 
-def env_for(home):
+def env_for(home, extra_env=None):
     env = os.environ.copy()
     env["HOME"] = home
     env.pop("XDG_CONFIG_HOME", None)
+    if extra_env:
+        for k, v in extra_env.items():
+            if v is None:
+                env.pop(k, None)
+            else:
+                env[k] = v
     return env
 
 def check_hints_block(text):
@@ -1460,7 +1466,7 @@ def check_hints_block(text):
             w += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
         assert w <= 80, f"hints line {idx} exceeds 80 cols ({w}): {ln!r}"
 
-def run_session(home, extra_args, interactions):
+def run_session(home, extra_args, interactions, extra_env=None):
     master, slave = pty.openpty()
     # Set a real terminal window size so readline enables Tab completion
     # (chzyer/readline disables OnComplete when terminal width == 0).
@@ -1468,7 +1474,7 @@ def run_session(home, extra_args, interactions):
     proc = subprocess.Popen(
         base_cmd + extra_args,
         stdin=slave, stdout=slave, stderr=subprocess.PIPE,
-        env=env_for(home),
+        env=env_for(home, extra_env),
         close_fds=True,
     )
     os.close(slave)
@@ -1628,6 +1634,70 @@ assert code_ml == 0, f"multiline history REPL failed (exit {code_ml}): out={out_
 assert out_ml.count("123") == 2, f"expected recalled multi-line SQL to execute twice, got out={out_ml!r}"
 ml_lines = [ln for ln in open(ml_hist, "r", encoding="utf-8").read().splitlines() if ln]
 assert ml_lines == ["SELECT 100 + 23 AS ml_val;", "!quit"], f"unexpected multiline history: {ml_lines!r}"
+
+# 8. !edit / !e opens the last multi-line SQL (or a file) in $VISUAL/$EDITOR,
+#    executes saved edits, updates history, and skips unchanged buffers.
+edit_hist = hist_file + "_edit"
+if os.path.exists(edit_hist):
+    os.remove(edit_hist)
+edit_script = os.path.join(pty_home, "fake_editor.sh")
+with open(edit_script, "w", encoding="utf-8") as f:
+    f.write(
+        "#!/bin/sh\n"
+        "set -e\n"
+        "case \"$(cat \"$1\")\" in\n"
+        "  *'100 + 23'*)\n"
+        "    grep -q 'SELECT' \"$1\"\n"
+        "    test \"$(wc -l < \"$1\")\" -ge 2\n"
+        "    printf 'SELECT\\n  100 + 77 AS ml_val;\\n' > \"$1\"\n"
+        "    ;;\n"
+        "  *'200 + 1'*)\n"
+        "    printf 'SELECT 200 + 2 AS file_val;\\n' > \"$1\"\n"
+        "    ;;\n"
+        "esac\n"
+    )
+os.chmod(edit_script, 0o700)
+edit_file = os.path.join(pty_home, "edit_target.sql")
+with open(edit_file, "w", encoding="utf-8") as f:
+    f.write("SELECT 200 + 1 AS file_val;\n")
+
+code_ed, out_ed, err_ed = run_session(
+    pty_home,
+    ["-S", "--output-format", "csv", "--no-header", "--history-file", edit_hist],
+    [
+        ([b"SELECT\n", b"  100 + 23 AS ml_val;\n"],
+         lambda o, e: o.count(b"123") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"123")),
+        ([b"!edit\n"],
+         lambda o, e: o.count(b"177") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"177")),
+        ([b"\x1b[A", b"\n"],
+         lambda o, e: o.count(b"177") >= 2 and o.rfind(b"hive-go (") > o.rfind(b"177")),
+        ([f"!e {edit_file}\n".encode("utf-8")],
+         lambda o, e: o.count(b"202") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"202")),
+        ([b"!quit\n"], None),
+    ],
+    extra_env={"VISUAL": edit_script, "EDITOR": None},
+)
+assert code_ed == 0, f"!edit REPL failed (exit {code_ed}): out={out_ed!r} err={err_ed!r}"
+assert out_ed.count("177") == 2, f"expected !edit query + Up recall to output 177 twice: {out_ed!r}"
+assert out_ed.count("202") == 1, f"expected !e <file> to output 202 once: {out_ed!r}"
+assert "200 + 2" in open(edit_file, "r", encoding="utf-8").read(), "edited file was not preserved"
+ed_lines = [ln for ln in open(edit_hist, "r", encoding="utf-8").read().splitlines() if ln]
+assert "SELECT 100 + 77 AS ml_val;" in ed_lines, f"edited SQL missing from history: {ed_lines!r}"
+
+code_noop, out_noop, err_noop = run_session(
+    pty_home,
+    ["--output-format", "csv", "--no-header", "--no-history"],
+    [
+        ([b"SELECT 50 + 5;\n"],
+         lambda o, e: o.count(b"55") >= 1 and o.rfind(b"hive-go (") > o.rfind(b"55")),
+        ([b"!e\n"],
+         lambda o, e: b"Edit unchanged; not executed" in e and o.rfind(b"hive-go (") > o.rfind(b"!e")),
+        ([b"!quit\n"], None),
+    ],
+    extra_env={"VISUAL": "true", "EDITOR": None},
+)
+assert code_noop == 0, f"!e unchanged check failed (exit {code_noop}): out={out_noop!r} err={err_noop!r}"
+assert out_noop.count("55") == 1, f"unchanged !e should not re-execute query: {out_noop!r}"
 PY
   if run_case help_repl_pty 0 \
     "python3 '$ARTIFACTS/repl_help_pty.py' '$BIN' '$HOST' '$PORT' '$USER' '$AUTH' '$ARTIFACTS/repl_pty_history' '$ARTIFACTS/pty-home'"; then

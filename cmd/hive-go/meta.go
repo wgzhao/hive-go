@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,8 +10,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	hive "github.com/wgzhao/hive-go"
+	"github.com/wgzhao/hive-go/cmd/hive-go/internal/sqlsplit"
 )
 
 func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
@@ -110,6 +113,8 @@ func (s *replState) handleMeta(ctx context.Context, line string) (bool, error) {
 			return false, withTopicHint(fmt.Errorf("usage: %s <file>", command), "script")
 		}
 		return s.runFile(ctx, rest)
+	case "!edit", "!e":
+		return s.handleEdit(ctx, rest)
 	case "!history":
 		s.printHistory()
 		return false, nil
@@ -201,6 +206,186 @@ func (s *replState) runFile(ctx context.Context, path string) (bool, error) {
 	s.runDepth++
 	defer func() { s.runDepth-- }()
 	return s.runScriptWithOpts(ctx, string(data), s.scriptForce, false)
+}
+
+func (s *replState) handleEdit(ctx context.Context, path string) (bool, error) {
+	if s.runDepth >= 10 {
+		return false, fmt.Errorf("!edit nesting is too deep (max 10)")
+	}
+
+	targetPath := path
+	isTemp := targetPath == ""
+	var initialContent string
+	var initialModTime time.Time
+	initialExisted := false
+
+	if isTemp {
+		f, err := os.CreateTemp("", "hive-go-*.sql")
+		if err != nil {
+			return false, fmt.Errorf("!edit: create temp file: %w", err)
+		}
+		targetPath = f.Name()
+		defer os.Remove(targetPath)
+
+		if s.lastSQL != "" {
+			initialContent = s.lastSQL
+			if !strings.HasSuffix(initialContent, "\n") {
+				initialContent += "\n"
+			}
+			if _, err := f.WriteString(initialContent); err != nil {
+				_ = f.Close()
+				return false, fmt.Errorf("!edit: write temp file: %w", err)
+			}
+		}
+		if err := f.Close(); err != nil {
+			return false, fmt.Errorf("!edit: close temp file: %w", err)
+		}
+		if info, err := os.Stat(targetPath); err == nil {
+			initialModTime = info.ModTime()
+			initialExisted = true
+		}
+	} else {
+		if info, err := os.Stat(targetPath); err == nil {
+			if info.IsDir() {
+				return false, fmt.Errorf("!edit: %s is a directory", targetPath)
+			}
+			data, err := os.ReadFile(targetPath)
+			if err != nil {
+				return false, fmt.Errorf("!edit: read %s: %w", targetPath, err)
+			}
+			initialContent = string(data)
+			initialModTime = info.ModTime()
+			initialExisted = true
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return false, fmt.Errorf("!edit: stat %s: %w", targetPath, err)
+		}
+	}
+
+	if err := s.runEditor(ctx, targetPath); err != nil {
+		return false, err
+	}
+
+	info, err := os.Stat(targetPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if !s.silent {
+				fmt.Fprintln(os.Stderr, "Edit canceled: file not created")
+			}
+			return false, nil
+		}
+		return false, fmt.Errorf("!edit: stat %s: %w", targetPath, err)
+	}
+
+	data, err := os.ReadFile(targetPath)
+	if err != nil {
+		return false, fmt.Errorf("!edit: read %s: %w", targetPath, err)
+	}
+	edited := string(data)
+	trimmed := strings.TrimSpace(edited)
+	if trimmed == "" {
+		if !s.silent {
+			fmt.Fprintln(os.Stderr, "Edit canceled: empty buffer")
+		}
+		return false, nil
+	}
+	if initialExisted && edited == initialContent && info.ModTime().Equal(initialModTime) {
+		if !s.silent {
+			fmt.Fprintln(os.Stderr, "Edit unchanged; not executed")
+		}
+		return false, nil
+	}
+
+	if isTemp {
+		s.lastSQL = trimmed
+		if s.saveHistory != nil {
+			entry := collapseSQLForHistory(edited)
+			if entry != "" && !strings.HasPrefix(entry, "!") &&
+				!sqlsplit.CompleteWith(entry, s.delimiter) &&
+				sqlsplit.CompleteWith(entry+s.delimiter, s.delimiter) {
+				entry += s.delimiter
+			}
+			s.saveHistory(entry)
+		}
+	}
+
+	s.runDepth++
+	defer func() { s.runDepth-- }()
+	return s.runScriptWithOpts(ctx, edited, s.scriptForce, true)
+}
+
+func resolveEditor() string {
+	if v := strings.TrimSpace(os.Getenv("VISUAL")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(os.Getenv("EDITOR")); v != "" {
+		return v
+	}
+	if runtime.GOOS == "windows" {
+		return "notepad"
+	}
+	return "vi"
+}
+
+func (s *replState) runEditor(ctx context.Context, path string) error {
+	editor := resolveEditor()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		args := splitEditorArgs(editor)
+		if len(args) == 0 {
+			args = []string{"notepad"}
+		}
+		args = append(args, path)
+		cmd = exec.CommandContext(ctx, args[0], args[1:]...)
+	} else {
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", editor+` "$1"`, "--", path)
+	}
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	// Drain any SIGINT queued while the interactive editor was running so
+	// Ctrl-C inside vim/nano does not cancel the query that runs next.
+	if s.sigCh != nil {
+		for {
+			select {
+			case <-s.sigCh:
+			default:
+				goto drained
+			}
+		}
+	}
+drained:
+	if err != nil {
+		if ctx.Err() != nil {
+			return hive.ErrCanceled
+		}
+		return fmt.Errorf("!edit: %w", err)
+	}
+	return nil
+}
+
+func splitEditorArgs(s string) []string {
+	var args []string
+	var cur strings.Builder
+	inQuote := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '"':
+			inQuote = !inQuote
+		case !inQuote && (c == ' ' || c == '\t'):
+			if cur.Len() > 0 {
+				args = append(args, cur.String())
+				cur.Reset()
+			}
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	if cur.Len() > 0 {
+		args = append(args, cur.String())
+	}
+	return args
 }
 
 func (s *replState) printHistory() {

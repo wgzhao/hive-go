@@ -5,7 +5,8 @@
 ## REPL Basics
 
 - **Prompt:** `hive-go (database)> `; continuation lines use `      -> `.
-- **History:** Defaults to `~/.hive-go_history` (`--history-file FILE` to change, `--no-history` to disable).
+- **History:** Defaults to `~/.hive-go_history` (`--history-file FILE` to change, `--no-history` to disable). Multi-line SQL statements are collapsed into a single history entry when completed, so pressing Up recalls the whole query at once.
+- **External editor (`!edit` / `!e`):** Opens the last executed SQL (preserving its original multi-line formatting) or a specified file in `$VISUAL` / `$EDITOR` (falling back to `vi` or `notepad`) and executes it after saving; unchanged or empty buffers are skipped.
 - **Tab auto-completion:** Covers Hive SQL keywords, `!` meta commands, `!help`/`help` topics, `!set` keys/values, saved `@alias` connections, and lazily cached database/table names (automatically refreshed on `USE <db>` or manually via `!rehash`).
 - **Syntax highlighting:** Highlights Hive 3.1/4.0 SQL keywords and `!` meta commands on terminals (`--color auto|always|never`; `NO_COLOR=1` disables it). Highlighting never affects batch output, history files, or the SQL sent to the server.
 - **Multi-line SQL:** Statements end with `;` (or `--delimiter`). Multiple statements per line or file work; the splitter handles single/double quotes, backticks, `--` comments, `/* */` comments, backslash escapes, and doubled quotes.
@@ -45,6 +46,7 @@ Help output is plain text wrapped to 80 display columns. In-session help and `!h
 !outputformat FMT                table, vertical, markdown, md, csv, tsv, dsv, json, or jsonl
 !delimiter STR                   set the statement delimiter (default ;)
 !run <file>                      execute a script (alias: !source)
+!edit [file]                     edit last SQL or file in $VISUAL/$EDITOR and run (alias: !e)
 !history                         show command history
 !hints                           show the quick-start next-steps checklist
 !record [file|off]               record result output to a file

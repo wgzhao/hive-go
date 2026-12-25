@@ -160,6 +160,11 @@ var helpCommandGroups = []helpCommandGroup{
 				usage: "!run <file>",
 				desc:  "Execute a script file (alias: !source)",
 			},
+			{
+				names: []string{"!edit", "!e"},
+				usage: "!edit [file]",
+				desc:  "Edit last SQL or file in $EDITOR (alias: !e)",
+			},
 		},
 	},
 	{
@@ -392,7 +397,8 @@ Usage:
   !outputformat <f> !record [file|off]       !script [file|off]
   !set [k v]        !delimiter <str>         !fetchsize [N]
   !verbose [on|off] !timing [on|off]         !logs / !progress [on|off]
-  !run / !source <f> !history  !reset        !sh <cmd>  !quit / !q / !exit
+  !run / !source <f> !edit / !e [f]          !history  !reset  !sh <cmd>
+  !quit / !q / !exit
 
 Notes:
   - Tab completes SQL keywords, ! meta commands, !help/help topics, !set keys
@@ -400,11 +406,14 @@ Notes:
   - History defaults to ~/.hive-go_history (--history-file FILE, --no-history);
     multi-line statements are saved as one entry and !history prints them.
   - Multi-line SQL prompts with "      -> "; !reset clears the pending buffer.
+  - !edit (alias !e) opens the last SQL or a file in $VISUAL/$EDITOR and runs
+    it after saving (unchanged or empty buffers are not executed).
   - Syntax highlighting is automatic on terminals (--color auto|always|never;
     NO_COLOR=1 disables it).
   - Exit with !quit, !q, !exit, quit;, exit;, or Ctrl-D.
 `),
 		examples: []string{
+			`!edit`,
 			`!history`,
 			`!sh pwd`,
 			`!reset`,

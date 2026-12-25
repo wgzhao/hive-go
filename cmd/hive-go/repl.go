@@ -46,6 +46,8 @@ type replState struct {
 	highlight   bool
 	sigCh       <-chan os.Signal
 	completer   *sqlCompleter
+	lastSQL     string
+	saveHistory func(string)
 }
 
 func newReplState(client *hive.Client, opts *resolvedOptions, baseOut io.Writer) *replState {
@@ -117,6 +119,8 @@ func runREPL(ctx context.Context, state *replState) int {
 	defer state.stopScript()
 
 	hist := newReplHistory(rl, opts.historyFile)
+	state.saveHistory = hist.save
+	defer func() { state.saveHistory = nil }()
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, os.Interrupt)
@@ -141,6 +145,7 @@ func runREPL(ctx context.Context, state *replState) int {
 		if errors.Is(err, io.EOF) {
 			if strings.TrimSpace(pending.String()) != "" {
 				script := pending.String()
+				state.lastSQL = strings.TrimSpace(script)
 				hist.save(collapseSQLForHistory(script))
 				if err := state.executeScript(ctx, script); err != nil && !errors.Is(err, errQuit) {
 					fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -207,6 +212,7 @@ func runREPL(ctx context.Context, state *replState) int {
 		}
 		script := pending.String()
 		pending.Reset()
+		state.lastSQL = strings.TrimSpace(script)
 		hist.save(collapseSQLForHistory(script))
 		if err := state.executeScript(ctx, script); err != nil {
 			if errors.Is(err, errQuit) {
